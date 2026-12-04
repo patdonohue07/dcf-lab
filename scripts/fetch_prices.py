@@ -95,16 +95,23 @@ def main():
             json.dump(h, open(os.path.join(a.cache, f'{t}.json'), 'w'), separators=(',', ':'))
             got += 1
             time.sleep(0.15)
-        if not fresh:
+        # Mark the day done only if nearly everything came back; otherwise the next run retries (Yahoo throttling).
+        if not fresh and failed <= max(5, len(todo) // 20):
             open(stamp, 'w').write(lc)
+        elif not fresh:
+            print(f'history: {failed} of {len(todo)} failed; will retry next run')
         if got and os.environ.get('GITHUB_OUTPUT'):
             open(os.environ['GITHUB_OUTPUT'], 'a').write('changed=true\n')
-    have = []
+    have, names = [], {}
     for t in tickers:
         src = os.path.join(a.cache, f'{t}.json')
         if os.path.exists(src):
             shutil.copyfile(src, f'{a.out}/data/hist/{t}.json')
             have.append(t)
+            try:
+                names[t] = json.load(open(src)).get('name') or t
+            except (OSError, ValueError):
+                names[t] = t
     px, tm = {}, {}
     for i in range(0, len(tickers), 20):
         j = get(f'{BASE}/v7/finance/spark?symbols={",".join(tickers[i:i + 20])}&range=1d&interval=1d') or {}
@@ -117,7 +124,7 @@ def main():
                 pass
         time.sleep(0.3)
     now = datetime.now(timezone.utc)
-    json.dump({'at': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'last_close': lc, 'px': px, 't': tm, 'hist': have},
+    json.dump({'at': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'last_close': lc, 'px': px, 't': tm, 'hist': have, 'names': names},
               open(f'{a.out}/data/quotes.json', 'w'), separators=(',', ':'))
     print(f'dcflab {{"tickers": {len(tickers)}, "history": "{f"fetched {got}, failed {failed}" if todo else "cached"}", '
           f'"with_history": {len(have)}, "quotes": {len(px)}, "last_close": "{lc}"}}')

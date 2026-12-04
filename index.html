@@ -147,6 +147,8 @@ input.miss{border-color:var(--down);background:#160606}
 .key span{display:inline-flex;align-items:center;gap:6px}
 .key i{width:12px;height:9px;display:inline-block}
 .warn{color:var(--amber)}
+#pastebox{display:flex;flex-direction:column;gap:8px}
+#pastetext{font:inherit;font-size:16px;color:var(--fg);background:var(--raise);border:1px solid var(--rule2);border-radius:2px;padding:10px;width:100%;min-height:120px;resize:vertical}
 @media(max-width:600px){.hrow{grid-template-columns:92px minmax(0,1fr) auto}.hrow .info{grid-column:1/-1;grid-row:2}.two{grid-template-columns:52px minmax(0,1fr) 104px}.say{font-size:17px}}
 </style>
 </head>
@@ -166,7 +168,7 @@ input.miss{border-color:var(--down);background:#160606}
     <div class="sh"><span class="n">1</span><h2 id="h1s">Add the DCFs</h2></div>
     <div class="drop" id="drop">
       <p class="big">Drop each analyst's DCF here</p>
-      <p class="mut">Excel or CSV, one file per stock. If a number can't be found, it shows up in red for you to type in.</p>
+      <p class="mut">Excel or CSV, one file per stock. If a number can't be found, it shows up in red for you to type in. Files are never uploaded; the numbers read from them stay in this browser for next time.</p>
       <div class="btns">
         <button class="btn pri" id="pick" type="button">Choose files</button>
         <button class="btn" id="manual" type="button">Type one in</button>
@@ -190,7 +192,7 @@ input.miss{border-color:var(--down);background:#160606}
       <li>A DCF gives one number, but its growth rate, discount rate (WACC) and long-term growth are all guesses.</li>
       <li>The lab reruns each DCF 5,000 times, moving those guesses up and down within the analyst's own bear-to-bull range, and counts how often the answer beats today's price.</li>
       <li>High odds mean the stock still looks cheap even if the guesses are a bit off. Low odds mean even the hopeful guesses don't justify today's price.</li>
-      <li>It only knows what's in the DCF. Nothing you add is uploaded or saved.</li>
+      <li>It only knows what's in the DCF. Files are never uploaded. The numbers read from them are kept only in this browser so they are still there next visit; Start over clears them. "Copy a link to these results" puts the numbers (not the file) in a link for the group.</li>
     </ul>
   </details>
 </section>
@@ -201,8 +203,11 @@ input.miss{border-color:var(--down);background:#160606}
   <section class="step" aria-labelledby="a1s">
     <div class="sh"><span class="n">1</span><h2 id="a1s">The holdings</h2></div>
     <div id="hold"></div>
+    <datalist id="tick-list"></datalist>
+    <div id="pastebox" hidden><textarea id="pastetext" aria-label="Holdings, one stock per line" placeholder="One stock per line, ticker then dollars:&#10;BA 5000&#10;GE 2,000&#10;LDOS $3k"></textarea><div class="btns"><button class="btn pri" id="pasteadd" type="button">Add these</button></div></div>
     <div class="btns">
       <button class="btn" id="addrow" type="button">Add a stock</button>
+      <button class="btn" id="pastebtn" type="button">Paste a list</button>
       <button class="btn ghost" id="fromdcf" type="button">Add the DCF stocks</button>
       <button class="btn" id="share" type="button" hidden>Copy a link to this plan</button>
       <button class="btn ghost" id="clearhold" type="button" hidden>Clear</button>
@@ -266,7 +271,7 @@ function hash(s) { let h = 2166136261; for (const ch of String(s)) { h ^= ch.cha
 let toastT;
 function toast(m) { let t = $('.toast'); if (!t) { t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); document.body.append(t); } t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 2600); }
 
-const SIMS = 5000;
+const SIMS = 5000, ZR = normals(911, SIMS), ZS = normals(912, SIMS);
 const cos = []; let RES = [], seq = 0;
 
 // ---------- reading a DCF workbook
@@ -309,7 +314,7 @@ function find(rows, [re, not], test) { for (const row of rows) { if (row.hdr || 
 function blank() { return {id: 'c' + (++seq), ticker: '', name: '', file: '', price: null, shares: null, netDebt: null, mode: 'growth', fcf0: null, growth: [null, null, null, null, null], gLabels: [], series: [], periods: [], wacc: null, tg: null, gSd: null, tgSd: null, modelValue: null, sample: false}; }
 function extract(sheets, file) {
   const rows = scan(sheets), co = blank(); co.file = file;
-  for (const row of rows.slice(0, 15)) { const m = R.title.exec(row.label); if (m) { co.name = m[1].replace(/[—–-]\s*$/, '').trim(); co.ticker = m[2]; break; } }
+  for (const row of rows.slice(0, 15)) { const m = R.title.exec(row.label); if (m) { co.name = m[1].replace(/[—–-]\s*$/, '').trim(); co.ticker = m[2].replace(/\./g, '-'); break; } }
   if (!co.ticker) { const m = /^([A-Z]{1,5})(?=[_\s.-])/.exec(file); if (m) co.ticker = m[1]; }
   if (!co.name) co.name = file.replace(/\.(xlsx|xlsm|xls|csv)$/i, '').replace(/[_-]+/g, ' ');
   const set = (k, v) => { if (fin(v)) co[k] = v; };
@@ -358,9 +363,10 @@ function extract(sheets, file) {
   // in a different unit from the dollar figures shows up as a value per share off from the price by a power of 1,000.
   if (co.price > 0 && co.shares > 0 && fin(co.netDebt) && fin(co.wacc) && fin(co.tg) && co.wacc > co.tg) {
     const v0 = dcf(co, co.wacc, co.tg);
-    if (fin(v0) && v0 > 0 && Math.abs(Math.log(v0 / co.price)) > Math.log(30)) {
-      const k = Math.pow(1000, Math.max(-2, Math.min(2, Math.round(Math.log(v0 / co.price) / Math.log(1000)))));
-      if (k !== 1) { co.shares *= k; co.unitNote = `The share count was ${k > 1 ? 'multiplied' : 'divided'} by ${(k > 1 ? k : 1 / k).toLocaleString('en-US')} to match the model's dollar units. Check the shares box.`; }
+    const e = fin(v0) && v0 > 0 ? Math.log(v0 / co.price) / Math.log(1000) : 0, k0 = Math.round(e);
+    if (k0 !== 0 && Math.abs(k0) <= 2 && Math.abs(e - k0) < 0.2) {          // off by ~1,000x or ~1,000,000x: a unit mix-up
+      const k = Math.pow(1000, k0);
+      { co.shares *= k; co.unitNote = `The share count was ${k > 1 ? 'multiplied' : 'divided'} by ${(k > 1 ? k : 1 / k).toLocaleString('en-US')} to match the model's dollar units. Check the shares box.`; }
     }
   }
   return co;
@@ -377,8 +383,10 @@ const live = t => (Q && Q.px && fin(Q.px[t])) ? Q.px[t] : null;
 async function getJSON(url) { try { const r = await fetch(url, {cache: 'no-cache'}); return r.ok ? await r.json() : null; } catch { return null; } }
 const QP = getJSON('data/quotes.json');
 async function hist(t) {
-  const q = await QP; if (q && Array.isArray(q.hist) && !q.hist.includes(t)) return null;     // not covered by the price job
-  if (!(t in HIST)) HIST[t] = getJSON('data/hist/' + encodeURIComponent(t) + '.json').then(h => h && Array.isArray(h.d) ? h : null); return HIST[t];
+  const q = Q || await QP; if (q && Array.isArray(q.hist) && !q.hist.includes(t)) return null;     // not covered by the price job
+  const day = (q && q.last_close) || '', key = day + '|' + t;                                       // a new day's history replaces the old
+  if (!(key in HIST)) HIST[key] = getJSON('data/hist/' + encodeURIComponent(t) + '.json?d=' + day).then(h => { if (h && Array.isArray(h.d)) return h; delete HIST[key]; return null; });
+  return HIST[key];
 }
 const etTime = iso => { try { return new Date(iso).toLocaleString('en-US', {timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) + ' ET'; } catch { return iso; } };
 
@@ -426,7 +434,7 @@ function implied(co, price) {
 // and long-term growth (that spread, or 0.5 points). Part of each move is shared across stocks: rates and the sector move together.
 // "Today's price" is the live price when the price job covers the ticker, else the price in the DCF file.
 function runs(co) {
-  const N = SIMS, zr = normals(911, N), zs = normals(912, N), z = normals(hash((co.ticker || co.id) + co.file), 3 * N), gs = co.gSd ?? 0.03, ts = co.tgSd ?? 0.005;
+  const N = SIMS, zr = ZR, zs = ZS, z = normals(hash((co.ticker || co.id) + co.file), 3 * N), gs = co.gSd ?? 0.03, ts = co.tgSd ?? 0.005;
   const lp = co.sample ? null : live(co.ticker), price = lp ?? co.price, V = new Float64Array(N); let up = 0;
   for (let s = 0; s < N; s++) {
     const eg = gs * (Math.sqrt(0.4) * zs[s] + Math.sqrt(0.6) * z[3 * s]);
@@ -437,7 +445,42 @@ function runs(co) {
   V.sort(); const q = p => V[Math.min(N - 1, Math.floor(p * N))];
   return {co, price, isLive: lp !== null, p10: q(0.1), p90: q(0.9), up: up / N, base: dcf(co, co.wacc, co.tg), imp: implied(co, price)};
 }
-function recompute() { RES = cos.filter(ready).map(runs).sort((a, b) => b.up - a.up); renderOdds(); }
+function recompute() { RES = cos.filter(ready).map(runs).sort((a, b) => b.up - a.up); renderOdds(); saveDcfs(); }
+const DKEY = 'dcflab-dcfs', FKEYS = ['ticker', 'name', 'file', 'price', 'shares', 'netDebt', 'mode', 'fcf0', 'growth', 'gLabels', 'series', 'periods', 'wacc', 'tg', 'gSd', 'tgSd', 'gBear', 'gBull', 'modelValue', 'unitNote'];
+const r6 = x => fin(x) ? +x.toPrecision(6) : x;
+function toData(co, short) {
+  const o = {};
+  for (const k of FKEYS) { if (short && (k === 'file' || k === 'unitNote')) continue; const v = co[k]; if (v === null || v === undefined || v === '') continue; o[k] = Array.isArray(v) ? v.map(r6) : r6(v); }
+  return o;
+}
+function fromData(o) {
+  if (!o || typeof o !== 'object') return null;
+  const co = blank(), num = v => fin(v) ? v : null, arr = (a, n) => Array.isArray(a) ? a.slice(0, n) : [];
+  co.ticker = String(o.ticker || '').toUpperCase().replace(/\./g, '-').replace(/[^A-Z0-9-]/g, '').slice(0, 8);
+  co.name = String(o.name || '').slice(0, 80); co.file = String(o.file || '').slice(0, 120);
+  for (const k of ['price', 'shares', 'netDebt', 'fcf0', 'wacc', 'tg', 'gSd', 'tgSd', 'gBear', 'gBull', 'modelValue']) co[k] = num(o[k]);
+  co.mode = o.mode === 'series' ? 'series' : 'growth';
+  co.growth = arr(o.growth, 15).map(num); if (!co.growth.length) co.growth = [null, null, null, null, null];
+  co.series = arr(o.series, 15).map(num); co.periods = arr(o.periods, 15).map(num);
+  if (co.series.length !== co.periods.length || co.periods.some(x => !fin(x))) co.periods = co.series.map((_, i) => i + 1);
+  co.gLabels = arr(o.gLabels, 15).map(x => String(x ?? '').slice(0, 12));
+  if (o.unitNote) co.unitNote = String(o.unitNote).slice(0, 200);
+  return co;
+}
+const saveDcfs = () => { try { localStorage.setItem(DKEY, JSON.stringify(cos.filter(c => !c.sample).map(c => toData(c)))); } catch {} };
+const b64e = str => btoa(String.fromCharCode(...new TextEncoder().encode(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64d = str => new TextDecoder().decode(Uint8Array.from(atob(str.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)));
+function importDcfs(hash) {
+  let list; try { list = JSON.parse(b64d(hash.slice(5))); } catch { return false; }
+  if (!Array.isArray(list)) return false;
+  const got = list.slice(0, 20).map(fromData).filter(c => c && ready(c));
+  if (!got.length) return false;
+  const tks = new Set(got.map(c => c.ticker));
+  for (let i = cos.length - 1; i >= 0; i--) if (cos[i].sample || (cos[i].ticker && tks.has(cos[i].ticker))) cos.splice(i, 1);
+  cos.push(...got); renderList(); recompute();
+  $('#msg').textContent = `Opened shared DCF results: ${got.map(c => c.ticker || c.name).join(', ')}. They are added to your list.`;
+  return true;
+}
 let tm; const later = () => { clearTimeout(tm); tm = setTimeout(recompute, 220); };
 
 // ---------- Odds tab
@@ -454,7 +497,7 @@ function rowHTML(co) {
     <summary><div class="who"><span class="tk">${esc(tk(co))}</span><span class="nm">${esc(co.name)}</span>${co.sample ? '<span class="tag">Example</span>' : ''}</div>
       <div class="st" id="st-${co.id}"></div>
       <div class="right"><span class="edit">Check numbers</span><button class="x" type="button" data-rm="${co.id}" aria-label="Remove ${esc(tk(co))}">Remove</button></div></summary>
-    <div class="ed"><div class="grid"><div class="fld"><label for="f-${co.id}-ticker">Ticker</label><div class="in"><input id="f-${co.id}-ticker" data-co="${co.id}" data-k="ticker" value="${esc(co.ticker)}"></div></div>${FIELDS.map(([k, l, u]) => inp(co, k, l, u, co[k])).join('')}</div>${yrs}
+    <div class="ed"><div class="grid"><div class="fld"><label for="f-${co.id}-ticker">Ticker</label><div class="in"><input id="f-${co.id}-ticker" list="tick-list" data-co="${co.id}" data-k="ticker" value="${esc(co.ticker)}"></div></div>${FIELDS.map(([k, l, u]) => inp(co, k, l, u, co[k])).join('')}</div>${yrs}
       <p class="note">Dollar amounts and shares in the same units as the model (usually millions). Growth and rates in percent.${co.unitNote ? ' <span class="warn">' + esc(co.unitNote) + '</span>' : ''}</p></div>
   </details>`;
 }
@@ -464,7 +507,8 @@ function rowMeta(co) {
   if (m.length) { st.innerHTML = `<span class="dot bad"></span><span>${m.length} number${m.length > 1 ? 's' : ''} missing: type ${m.length > 1 ? 'them' : 'it'} in the red box${m.length > 1 ? 'es' : ''}</span>`; return; }
   if (!(co.wacc > co.tg + 0.005)) { st.innerHTML = '<span class="dot bad"></span><span>The discount rate has to be above long-term growth</span>'; return; }
   const v = dcf(co, co.wacc, co.tg), chk = fin(co.modelValue) ? (Math.abs(v / co.modelValue - 1) < 0.02 ? ', same as the model' : `; the model says ${money(co.modelValue, 2)}, so check the numbers`) : '';
-  st.innerHTML = `<span class="dot ok"></span><span>DCF value <b>${money(v, 2)}</b> a share${esc(chk)}</span>`;
+  const far = co.price > 0 && fin(v) && v > 0 && Math.abs(Math.log(v / co.price)) > Math.log(30) ? ' <span class="warn">That is far from the share price: check that shares and dollar amounts use the same units.</span>' : '';
+  st.innerHTML = `<span class="dot ok"></span><span>DCF value <b>${money(v, 2)}</b> a share${esc(chk)}${far}</span>`;
 }
 function renderList() { $('#list').innerHTML = cos.map(rowHTML).join(''); cos.forEach(rowMeta); $('#clear').hidden = !cos.length; }
 const verdict = up => up >= 0.65 ? ['Looks cheap', 'up'] : up >= 0.35 ? ['About fair', 'amb'] : ['Looks expensive', 'down'];
@@ -496,7 +540,7 @@ function renderOdds() {
       <p class="vs">In <b>${tens(s.up).toLowerCase()} out of 10</b> runs it came out worth more than today's price of <b>${money(s.price, 2)}</b>${note}. The DCF itself says <b>${money(s.base, 2)}</b>; most runs land between ${money(s.p10)} and ${money(s.p90)}.</p>${assumeHTML(s)}
       <div class="track" aria-label="Most runs between ${money(s.p10)} and ${money(s.p90)}; today ${money(s.price, 2)}"><i class="rng" style="left:${X(s.p10).toFixed(2)}%;width:${(X(s.p90) - X(s.p10)).toFixed(2)}%"></i><i class="mid" style="left:${X(s.base).toFixed(2)}%"></i><i class="now" style="left:${xp.toFixed(2)}%"><span style="${xp > 88 ? 'transform:translateX(-100%)' : xp < 12 ? 'transform:none' : ''}">today ${money(s.price)}</span></i></div>
       <div class="ends"><span>Low ${money(s.p10)}</span><span>High ${money(s.p90)}</span></div></div></div>`;
-  }).join('') + `<p class="msg">Amber bar: where most runs land. Black line: the DCF's own answer. Dashed line: today's price.</p><div class="btns"><button class="btn" id="copy" type="button">Copy the results</button></div>`;
+  }).join('') + `<p class="msg">Amber bar: where most runs land. Black line: the DCF's own answer. Dashed line: today's price.</p><div class="btns"><button class="btn" id="copy" type="button">Copy the results</button><button class="btn" id="sharedcf" type="button">Copy a link to these results</button></div>`;
 }
 
 // ---------- Allocation tab: holdings, live prices, two years of daily moves
@@ -507,11 +551,10 @@ const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
 const mv = (C, w) => C.map(r => dot(r, w));
 const pct = (x, d = 0) => fin(x) ? (x < 0 ? '−' : '') + Math.abs(x * 100).toFixed(d) + '%' : '—';
 const pctS = (x, d = 1) => fin(x) ? (x < 0 ? '−' : '+') + Math.abs(x * 100).toFixed(d) + '%' : '—';
-const nameOf = t => (SECT[t] && SECT[t].name) || t;
 function holdHTML() {
   if (!HOLD.length) HOLD.push({t: '', usd: null});
   $('#hold').innerHTML = HOLD.map((h, i) => `<div class="hrow">
-    <div class="in tkin"><input id="h-t-${i}" data-h="${i}" data-f="t" value="${esc(h.t)}" placeholder="Ticker" aria-label="Ticker ${i + 1}" autocomplete="off" spellcheck="false"></div>
+    <div class="in tkin"><input id="h-t-${i}" list="tick-list" data-h="${i}" data-f="t" value="${esc(h.t)}" placeholder="Ticker" aria-label="Ticker ${i + 1}" autocomplete="off" spellcheck="false"></div>
     <div class="in usd"><input id="h-d-${i}" data-h="${i}" data-f="usd" inputmode="decimal" value="${fin(h.usd) ? esc(h.usd.toLocaleString('en-US')) : ''}" placeholder="0" aria-label="Dollars in ${esc(h.t || 'stock ' + (i + 1))}"><em>$</em></div>
     <div class="info" id="h-i-${i}"></div>
     <button class="x" type="button" data-hrm="${i}" aria-label="Remove row ${i + 1}">Remove</button></div>`).join('');
@@ -526,7 +569,7 @@ async function holdInfo(i) {
   if (cos.some(c => c.sample && c.ticker === h.t)) { el.innerHTML = `<span class="warn">${esc(h.t)} is one of the made-up example companies, so it has no prices.</span> Remove it and type a real stock.`; return; }
   if (p === null && !hh) { el.innerHTML = `<span class="warn">No prices for ${esc(h.t)}.</span> Check the spelling. A real US stock outside the Russell 1000 has to be added to the price list first.`; return; }
   const ind = s ? (s.sub || s.sector) : null;
-  el.innerHTML = `<b>${esc((s && s.name) || (hh && hh.name) || h.t)}</b>${p !== null ? ` · ${money(p, 2)}` : ''}${fin(h.usd) && p ? ` · ${Math.floor(h.usd / p).toLocaleString('en-US')} shares` : ''}${ind ? ` · ${esc(ind)}` : ''}`;
+  el.innerHTML = `<b>${esc((s && s.name) || (Q && Q.names && Q.names[h.t]) || (hh && hh.name) || h.t)}</b>${p !== null ? ` · ${money(p, 2)}` : ''}${fin(h.usd) && p ? ` · ${Math.floor(h.usd / p).toLocaleString('en-US')} shares` : ''}${ind ? ` · ${esc(ind)}` : ''}`;
 }
 function erc(C) {
   const n = C.length; let w = C.map((r, i) => 1 / Math.sqrt(r[i])), s = w.reduce((a, b) => a + b, 0); w = w.map(x => x / s);
@@ -538,9 +581,16 @@ function erc(C) {
   return w;
 }
 let calcSeq = 0, PAST = null;
+function common(list) { if (!list.length) return []; const sets = list.slice(1).map(x => new Set(x.d.d)); return list[0].d.d.filter(d => sets.every(z => z.has(d))); }
+// Drop the shortest price histories until the rest share at least `need` trading days.
+function trimShort(list, need) {
+  const use = list.slice(), dropped = []; let dates = common(use);
+  while (dates.length < need && use.length > 1) { let k = 0; use.forEach((x, i) => { if (x.d.d.length < use[k].d.d.length) k = i; }); dropped.push(use[k].h.t); use.splice(k, 1); dates = common(use); }
+  return {use, dropped};
+}
 function clearPast() { PAST = null; $('#past').innerHTML = ''; $('#past-fig').hidden = true; $('#past-note').textContent = ''; }
 const fmtD = d => new Date(d + 'T12:00:00').toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'});
-async function pastView(ok, my) {
+async function pastView(ok, my, left = []) {
   if (!ok.length) { clearPast(); $('#past').innerHTML = '<p class="empty">No price history for these stocks yet.</p>'; return; }
   const [spy, xli] = await Promise.all([hist('SPY'), hist('XLI')]); if (my !== calcSeq) return;
   const sets = ok.map(x => new Map(x.d.d.map((d, i) => [d, x.d.c[i]]))), bm = [spy, xli].map(b => b ? new Map(b.d.map((d, i) => [d, b.c[i]])) : null);
@@ -561,7 +611,7 @@ async function pastView(ok, my) {
   let more = dd < -0.02 ? `Its worst drop along the way was <b>${pct(dd)}</b>, from ${fmtD(dates[dp])} to ${fmtD(dates[dt])}.` : 'It never dropped more than 2% along the way.';
   if (fin(beta)) more += ` When the market moved 10%, this mix tended to move about <b>${Math.max(0, Math.round(beta * 10))}%</b> the same way.`;
   $('#past').innerHTML = `<p class="say">${txt}</p><p class="vs">${more}</p>`;
-  $('#past-note').textContent = `Daily closes with dividends reinvested, ${fmtD(d0)} to ${fmtD(dates[dates.length - 1])}. Past prices are not a forecast.` + (ok.length < new Set(HOLD.filter(h => h.t && h.usd > 0).map(h => h.t)).size ? ' Stocks without price history are left out.' : '');
+  $('#past-note').textContent = `Daily closes with dividends reinvested, ${fmtD(d0)} to ${fmtD(dates[dates.length - 1])}. Past prices are not a forecast.` + (left.length ? ` Left out (no or too little price history): ${left.join(', ')}.` : '');
   PAST = {dates, mix, bench, usd}; $('#past-fig').hidden = false; drawPast();
 }
 function drawPast() {
@@ -602,9 +652,11 @@ async function computeAlloc() {
     const p = live(h.t); return `<div class="srow"><span class="tk" style="font-size:15px">${esc(h.t)}</span><div class="sb"><i style="width:${(h.usd / mx * 100).toFixed(1)}%"></i></div><span class="d">${pct(h.usd / total)}</span><span class="s">${money(h.usd)}${p ? ' · ' + Math.floor(h.usd / p).toLocaleString('en-US') + ' sh' : ''}</span></div>`; }).join('');
   sw.innerHTML = '<p class="msg">Loading two years of daily prices…</p>'; st.innerHTML = '';
   const H = await Promise.all(rows.map(h => hist(h.t))); if (my !== calcSeq) return;
-  const ok = rows.map((h, i) => ({h, d: H[i]})).filter(x => x.d && x.d.d.length > 60), gone = rows.filter((h, i) => !H[i]).map(h => h.t);
-  pastView(ok, my);
-  if (ok.length < 2) { sw.innerHTML = `<p class="empty">${gone.length ? `No price history for ${esc(gone.join(', '))}. ` : ''}Add at least two stocks that have price data to see how they move together.</p>`; st.innerHTML = ''; return; }
+  const okAll = rows.map((h, i) => ({h, d: H[i]})).filter(x => x.d && x.d.d.length > 60), gone = rows.filter((h, i) => !H[i]).map(h => h.t);
+  const short = rows.filter((h, i) => H[i] && !(H[i].d.length > 60)).map(h => h.t), lb = trimShort(okAll, 250), sv = trimShort(okAll, 120);
+  pastView(lb.use, my, [...gone, ...short, ...lb.dropped]);
+  const ok = sv.use, gone2 = [...gone, ...short, ...sv.dropped];
+  if (ok.length < 2) { sw.innerHTML = `<p class="empty">${gone2.length ? `Not enough price history for ${esc(gone2.join(', '))}. ` : ''}Add at least two stocks that have price data to see how they move together.</p>`; st.innerHTML = ''; return; }
   const maps = ok.map(x => new Map(x.d.d.map((d, i) => [d, x.d.c[i]]))), dates = ok[0].d.d.filter(d => maps.every(m => m.has(d)));
   if (dates.length < 120) { sw.innerHTML = '<p class="empty">These stocks share fewer than 120 trading days of history, too few to compare.</p>'; st.innerHTML = ''; return; }
   const R = maps.map(m => dates.slice(1).map((d, i) => Math.log(m.get(d) / m.get(dates[i])))), n = R.length, T = R[0].length;
@@ -623,7 +675,7 @@ async function computeAlloc() {
     : `The closest pair, <b>${esc(tick[top.i])}</b> and <b>${esc(tick[top.j])}</b>, ${word(top.c)} (${top.c.toFixed(2)}), so the money is well spread.`;
   sw.innerHTML = `<p class="say">${lead}</p><p class="vs">${pairTxt}</p><div class="key"><span><i style="background:#5a5a5a"></i>Share of the money</span><span><i style="background:var(--amber)"></i>Share of the swings</span></div>` +
     rc.map((r, i) => ({i, r})).sort((a, b) => b.r - a.r).map(({i, r}) => `<div class="two"><span class="tk" style="font-size:15px">${esc(tick[i])}</span><div class="bars"><i class="m" style="width:${(w[i] * 100).toFixed(1)}%"></i><i class="s" style="width:${(Math.max(r, 0) * 100).toFixed(1)}%"></i></div><span class="num">${pct(w[i])} money · <b>${pct(r)}</b> swings</span></div>`).join('') +
-    `<p class="msg">From ${T.toLocaleString('en-US')} trading days, ${esc(dates[1])} to ${esc(dates[dates.length - 1])}.${gone.length ? ` Not included (no price history): ${esc(gone.join(', '))}.` : ''}</p>`;
+    `<p class="msg">From ${T.toLocaleString('en-US')} trading days, ${esc(dates[1])} to ${esc(dates[dates.length - 1])}.${gone2.length ? ` Left out (no or too little price history): ${esc(gone2.join(', '))}.` : ''}</p>`;
   const e = erc(C), ev = Math.sqrt(dot(e, mv(C, e))), emx = Math.max(...e);
   st.innerHTML = `<p class="say">Give every stock the same share of the swings and the group would swing about <b>±${pct(ev)}</b> a year, against ±${pct(Math.sqrt(pv))} now.</p>` +
     e.map((x, i) => ({i, x})).sort((a, b) => b.x - a.x).map(({i, x}) => { const d = x * usd, p = live(tick[i]); return `<div class="srow"><span class="tk" style="font-size:15px">${esc(tick[i])}</span><div class="sb"><i style="width:${(x / emx * 100).toFixed(1)}%"></i></div><span class="d">${money(d)}</span><span class="s">${pct(x)}${p ? ' · ' + Math.floor(d / p).toLocaleString('en-US') + ' sh' : ''}</span></div>`; }).join('') +
@@ -673,12 +725,17 @@ $('#clear').addEventListener('click', () => { cos.length = 0; $('#msg').textCont
 $('#list').addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (!b) return; e.preventDefault(); const i = cos.findIndex(c => c.id === b.dataset.rm); if (i >= 0) cos.splice(i, 1); renderList(); recompute(); });
 $('#list').addEventListener('input', e => {
   const el = e.target, co = cos.find(c => c.id === el.dataset.co); if (!co) return; const k = el.dataset.k;
-  if (k === 'ticker') { co.ticker = el.value.trim().toUpperCase().slice(0, 8); later(); return; }
+  if (k === 'ticker') { co.ticker = el.value.trim().toUpperCase().replace(/\./g, '-').slice(0, 8); later(); return; }
   let v = toNum(el.value); if (v !== null && isRate(k)) v /= 100;
   if (/^s\d+$/.test(k)) co.series[+k.slice(1)] = v; else if (/^g\d+$/.test(k)) co.growth[+k.slice(1)] = v; else co[k] = v;
   rowMeta(co); later();
 });
 $('#vals').addEventListener('click', e => {
+  if (e.target.closest('#sharedcf')) {
+    const real = cos.filter(c => !c.sample && ready(c));
+    if (!real.length) { toast('Only the made-up examples are loaded. Add a real DCF to share it.'); return; }
+    copyText(location.origin + location.pathname + '#dcf=' + b64e(JSON.stringify(real.map(c => toData(c, true))))); return;
+  }
   if (!e.target.closest('#copy') || !RES.length) return;
   copyText(['Odds each stock is worth more than today\'s price (DCF Lab, 5,000 runs per DCF):', ...RES.map(s => `${tk(s.co)}: ${tens(s.up).toLowerCase()} in 10 runs above today's ${money(s.price, 2)}. DCF says ${money(s.base, 2)}; most runs ${money(s.p10)}–${money(s.p90)}. ${verdict(s.up)[0]}.${s.imp && fin(s.imp.g) ? ` Today's price assumes about ${pctS(s.imp.g)} cash-flow growth a year (DCF forecast ${fin(s.imp.model) ? pctS(s.imp.model) : 'n/a'}).` : ''}`)].join('\n'));
 });
@@ -698,6 +755,27 @@ $('#fromdcf').addEventListener('click', () => {
   saveHold(); holdHTML(); allocLater();
 });
 $('#clearhold').addEventListener('click', () => { HOLD = []; saveHold(); holdHTML(); allocLater(); });
+// "BA 5000", "GE: $2,000", "LDOS 3k", "2000 GE": one stock per line (or separated by ";" or ", " before a ticker)
+function parseList(text) {
+  const out = [], bad = [];
+  for (const part of text.split(/\n|;|,(?=\s*\$?[A-Za-z])/)) {
+    const ln = part.trim(); if (!ln) continue;
+    let m = /^\$?([A-Za-z][A-Za-z0-9.\-]{0,7})[\s:=,]+\$?\s*([\d,]*\.?\d+)\s*([kKmM])?\b/.exec(ln), t, a, u;
+    if (m) [, t, a, u] = m; else { m = /^\$?\s*([\d,]*\.?\d+)\s*([kKmM])?[\s:=,]+([A-Za-z][A-Za-z0-9.\-]{0,7})$/.exec(ln); if (m) [, a, u, t] = m; }
+    const v = m ? parseFloat(a.replace(/,/g, '')) * (u ? (/k/i.test(u) ? 1e3 : 1e6) : 1) : NaN;
+    if (m && v > 0) out.push({t: t.toUpperCase().replace(/\./g, '-'), usd: Math.round(v)}); else bad.push(ln);
+  }
+  return {out, bad};
+}
+$('#pastebtn').addEventListener('click', () => { const b = $('#pastebox'); b.hidden = !b.hidden; if (!b.hidden) $('#pastetext').focus(); });
+$('#pasteadd').addEventListener('click', () => {
+  const {out, bad} = parseList($('#pastetext').value);
+  if (!out.length) { toast('Nothing to add. Write one stock per line, like "BA 5000".'); return; }
+  HOLD = HOLD.filter(h => h.t || h.usd);
+  for (const it of out) { const ex = HOLD.find(h => h.t === it.t); if (ex) ex.usd = it.usd; else HOLD.push(it); }
+  saveHold(); holdHTML(); allocLater(); $('#pastetext').value = ''; $('#pastebox').hidden = true;
+  toast(`Added ${out.length} stock${out.length > 1 ? 's' : ''}` + (bad.length ? `; skipped ${bad.length} line${bad.length > 1 ? 's' : ''} it couldn't read.` : '.'));
+});
 const planHash = () => '#plan=' + HOLD.filter(h => h.t && h.usd > 0).map(h => `${h.t}:${Math.round(h.usd)}`).join(',');
 function importPlan(hash) {
   let raw; try { raw = decodeURIComponent(hash.slice(6)); } catch { return false; }
@@ -721,16 +799,24 @@ function show(tab, top) {
   if (location.hash.slice(1) !== tab) { try { history.replaceState(null, '', '#' + tab); } catch {} }
 }
 document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => show(b.dataset.tab, true)));
-const route = () => { if (location.hash.startsWith('#plan=') && importPlan(location.hash)) show('alloc', true); else show(location.hash.slice(1), true); };
-window.addEventListener('hashchange', route);
+function route(top) {
+  const h = location.hash;
+  if (h.startsWith('#plan=') && importPlan(h)) show('alloc', top);
+  else if (h.startsWith('#dcf=') && importDcfs(h)) show('odds', top);
+  else show(h.slice(1), top);
+}
+window.addEventListener('hashchange', () => route(true));
 document.addEventListener('keydown', e => { if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return; const i = +e.key; if (i >= 1 && i <= TABS.length) show(TABS[i - 1], true); });
 getJSON('sectors.json').then(s => { if (s) { SECT = s; HOLD.forEach((h, i) => holdInfo(i)); allocLater(); } });
-const useQuotes = q => { if (!q || !q.px || (Q && Q.at === q.at)) return; Q = q; recompute(); HOLD.forEach((h, i) => holdInfo(i)); allocLater(); pxLine(); };
+function fillTickers() { const dl = $('#tick-list'); if (!Q || !Q.names || dl.childElementCount) return; dl.innerHTML = Object.keys(Q.names).sort().map(t => `<option value="${esc(t)}">${esc((SECT[t] && SECT[t].name) || Q.names[t])}</option>`).join(''); }
+const useQuotes = q => { if (!q || !q.px || (Q && Q.at === q.at)) return; Q = q; fillTickers(); recompute(); HOLD.forEach((h, i) => holdInfo(i)); allocLater(); pxLine(); };
 QP.then(q => { useQuotes(q); pxLine(); });
 // 5. a page left open picks up each new price run (every 30 minutes on GitHub) while it is on screen
 setInterval(() => { if (document.visibilityState === 'visible') getJSON('data/quotes.json').then(useQuotes); }, 10 * 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Q && Date.now() - Date.parse(Q.at) > 40 * 60 * 1000) getJSON('data/quotes.json').then(useQuotes); });
-renderList(); recompute(); holdHTML(); computeAlloc(); pxLine(); roPast.observe($('#past-fig')); if (location.hash.startsWith('#plan=') && importPlan(location.hash)) show('alloc'); else show(location.hash.slice(1));
+try { const saved = JSON.parse(localStorage.getItem(DKEY) || '[]'); if (Array.isArray(saved)) for (const o of saved.slice(0, 40)) { const co = fromData(o); if (co) cos.push(co); } } catch {}
+if (cos.length) $('#msg').textContent = `Your DCFs from last time are here: ${cos.map(c => c.ticker || c.name).join(', ')}. Start over clears them.`;
+renderList(); recompute(); holdHTML(); computeAlloc(); pxLine(); roPast.observe($('#past-fig')); route(false);
 }
 </script>
 </body>

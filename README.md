@@ -4,13 +4,16 @@ A page for the industrials sleeve, built for teammates who have never done quant
 
 - **Odds**: drop in each analyst's DCF (Excel or CSV). The page reruns it 5,000 times with its guesses nudged within the
   analyst's own bear-to-bull range and shows how often the stock comes out worth more than today's live price, and
-  what growth today's price assumes.
+  what growth today's price assumes. The numbers read from each DCF are kept in the visitor's browser, and "Copy a link to
+  these results" shares them (not the file) with the group.
 - **Allocation**: type what the group holds or plans to buy. Using live prices and two years of daily price moves, it shows
   where the money is, what the mix would have done over the last two years against the S&P 500 and industrials, which stocks
   move together, how much of the group's ups and downs each stock causes, and a steadier split in which every stock carries
-  the same share of the swings. "Copy a link to this plan" shares the holdings in one link.
+  the same share of the swings. "Paste a list" takes a whole list of holdings at once, the ticker box suggests
+  company names, and "Copy a link to this plan" shares the holdings in one link.
 
-DCF files are read only in the visitor's browser; nothing is uploaded. Holdings are saved only in the visitor's own browser.
+DCF files are read only in the visitor's browser; nothing is uploaded. The numbers read from them and the holdings are
+saved only in the visitor's own browser.
 
 ## How the prices stay fresh
 
