@@ -366,7 +366,11 @@ async function readFile(file) {
 let Q = null, SECT = {}; const HIST = {};
 const live = t => (Q && Q.px && fin(Q.px[t])) ? Q.px[t] : null;
 async function getJSON(url) { try { const r = await fetch(url, {cache: 'no-cache'}); return r.ok ? await r.json() : null; } catch { return null; } }
-function hist(t) { if (!(t in HIST)) HIST[t] = getJSON('data/hist/' + encodeURIComponent(t) + '.json').then(h => h && Array.isArray(h.d) ? h : null); return HIST[t]; }
+const QP = getJSON('data/quotes.json');
+async function hist(t) {
+  const q = await QP; if (q && Array.isArray(q.hist) && !q.hist.includes(t)) return null;     // not covered by the price job
+  if (!(t in HIST)) HIST[t] = getJSON('data/hist/' + encodeURIComponent(t) + '.json').then(h => h && Array.isArray(h.d) ? h : null); return HIST[t];
+}
 const etTime = iso => { try { return new Date(iso).toLocaleString('en-US', {timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) + ' ET'; } catch { return iso; } };
 
 // ---------- the DCF and the 5,000 runs
@@ -413,7 +417,7 @@ function implied(co, price) {
 // "Today's price" is the live price when the price job covers the ticker, else the price in the DCF file.
 function runs(co) {
   const N = SIMS, zr = normals(911, N), zs = normals(912, N), z = normals(hash((co.ticker || co.id) + co.file), 3 * N), gs = co.gSd ?? 0.03, ts = co.tgSd ?? 0.005;
-  const lp = live(co.ticker), price = lp ?? co.price, V = new Float64Array(N); let up = 0;
+  const lp = co.sample ? null : live(co.ticker), price = lp ?? co.price, V = new Float64Array(N); let up = 0;
   for (let s = 0; s < N; s++) {
     const eg = gs * (Math.sqrt(0.4) * zs[s] + Math.sqrt(0.6) * z[3 * s]);
     const w = Math.max(0.03, co.wacc + 0.0075 * (Math.sqrt(0.6) * zr[s] + Math.sqrt(0.4) * z[3 * s + 1]));
@@ -508,7 +512,8 @@ async function holdInfo(i) {
   if (!h.t) { el.textContent = ''; return; }
   const p = live(h.t), s = SECT[h.t], hh = await hist(h.t);
   if (HOLD[i] !== h) return;
-  if (p === null && !hh) { el.innerHTML = `<span class="warn">No price data for ${esc(h.t)}.</span> Check the ticker, or add it to tickers.txt in the repo.`; return; }
+  if (cos.some(c => c.sample && c.ticker === h.t)) { el.innerHTML = `<span class="warn">${esc(h.t)} is one of the made-up example companies, so it has no prices.</span> Remove it and type a real stock.`; return; }
+  if (p === null && !hh) { el.innerHTML = `<span class="warn">No prices for ${esc(h.t)}.</span> Check the spelling. A real US stock outside the Russell 1000 has to be added to the price list first.`; return; }
   const ind = s ? (s.sub || s.sector) : null;
   el.innerHTML = `<b>${esc((s && s.name) || (hh && hh.name) || h.t)}</b>${p !== null ? ` · ${money(p, 2)}` : ''}${fin(h.usd) && p ? ` · ${Math.floor(h.usd / p).toLocaleString('en-US')} shares` : ''}${ind ? ` · ${esc(ind)}` : ''}`;
 }
@@ -673,7 +678,12 @@ $('#hold').addEventListener('input', e => {
 $('#hold').addEventListener('change', e => { const el = e.target, i = +el.dataset.h; if (el.dataset.f === 'usd' && HOLD[i] && fin(HOLD[i].usd)) el.value = HOLD[i].usd.toLocaleString('en-US'); });
 $('#hold').addEventListener('click', e => { const b = e.target.closest('[data-hrm]'); if (!b) return; HOLD.splice(+b.dataset.hrm, 1); saveHold(); holdHTML(); allocLater(); });
 $('#addrow').addEventListener('click', () => { HOLD.push({t: '', usd: null}); holdHTML(); $('#h-t-' + (HOLD.length - 1))?.focus(); });
-$('#fromdcf').addEventListener('click', () => { const have = new Set(HOLD.map(h => h.t)); const add = cos.map(c => c.ticker).filter(t => t && !have.has(t)); HOLD = HOLD.filter(h => h.t || h.usd); add.forEach(t => HOLD.push({t, usd: null})); if (!add.length) toast(cos.length ? 'Those stocks are already in the list.' : 'Add DCFs on the Odds tab first.'); saveHold(); holdHTML(); allocLater(); });
+$('#fromdcf').addEventListener('click', () => {
+  const have = new Set(HOLD.map(h => h.t)), real = cos.filter(c => !c.sample && c.ticker), add = real.map(c => c.ticker).filter(t => !have.has(t));
+  HOLD = HOLD.filter(h => h.t || h.usd); add.forEach(t => HOLD.push({t, usd: null}));
+  if (!add.length) toast(real.length ? 'Those stocks are already in the list.' : cos.length ? 'The example companies are made up, so they have no prices. Add real DCFs on the Odds tab first.' : 'Add DCFs on the Odds tab first.');
+  saveHold(); holdHTML(); allocLater();
+});
 $('#clearhold').addEventListener('click', () => { HOLD = []; saveHold(); holdHTML(); allocLater(); });
 const planHash = () => '#plan=' + HOLD.filter(h => h.t && h.usd > 0).map(h => `${h.t}:${Math.round(h.usd)}`).join(',');
 function importPlan(hash) {
@@ -702,7 +712,7 @@ window.addEventListener('hashchange', route);
 document.addEventListener('keydown', e => { if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return; const i = +e.key; if (i >= 1 && i <= TABS.length) show(TABS[i - 1], true); });
 renderList(); recompute(); holdHTML(); computeAlloc(); pxLine(); roPast.observe($('#past-fig')); if (location.hash.startsWith('#plan=') && importPlan(location.hash)) show('alloc'); else show(location.hash.slice(1));
 getJSON('sectors.json').then(s => { if (s) { SECT = s; HOLD.forEach((h, i) => holdInfo(i)); allocLater(); } });
-getJSON('data/quotes.json').then(q => { if (q && q.px) { Q = q; recompute(); HOLD.forEach((h, i) => holdInfo(i)); allocLater(); } pxLine(); });
+QP.then(q => { if (q && q.px) { Q = q; recompute(); HOLD.forEach((h, i) => holdInfo(i)); allocLater(); } pxLine(); });
 }
 </script>
 </body>
