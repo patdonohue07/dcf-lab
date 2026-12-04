@@ -57,6 +57,8 @@ def history(t):
     except (TypeError, KeyError, IndexError):
         return None
     rows = [(datetime.fromtimestamp(x, ET).date().isoformat(), round(c, 4)) for x, c in zip(ts, adj) if c is not None and c > 0]
+    if rows and rows[-1][0] > last_close():          # today's bar before the 4:15 PM ET close is not a close yet
+        rows.pop()
     meta = r.get('meta', {})
     return {'t': t, 'name': meta.get('longName') or meta.get('shortName') or t, 'cur': meta.get('currency'),
             'd': [d for d, _ in rows], 'c': [c for _, c in rows]}
@@ -95,6 +97,8 @@ def main():
             time.sleep(0.15)
         if not fresh:
             open(stamp, 'w').write(lc)
+        if got and os.environ.get('GITHUB_OUTPUT'):
+            open(os.environ['GITHUB_OUTPUT'], 'a').write('changed=true\n')
     have = []
     for t in tickers:
         src = os.path.join(a.cache, f'{t}.json')

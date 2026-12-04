@@ -314,7 +314,7 @@ function extract(sheets, file) {
   if (!co.name) co.name = file.replace(/\.(xlsx|xlsm|xls|csv)$/i, '').replace(/[_-]+/g, ' ');
   const set = (k, v) => { if (fin(v)) co[k] = v; };
   let f = find(rows, R.price, v => v > 0); if (f) set('price', f.v);
-  f = find(rows, R.shares, v => v > 0); if (f) set('shares', f.v > 1e5 ? f.v / 1e6 : f.v);
+  f = find(rows, R.shares, v => v > 0); if (f) set('shares', f.v);
   f = find(rows, R.nd); if (f) set('netDebt', f.v);
   if (!fin(co.netDebt)) {
     const less = find(rows, [/^less:? net debt/, null]); if (less) set('netDebt', Math.abs(less.v));
@@ -354,6 +354,15 @@ function extract(sheets, file) {
   f = find(rows, R.tg, v => rate(v) > -0.03 && rate(v) < 0.08);
   if (f) { set('tg', rate(f.v)); const b = pickScen(f.row, 'bear'), u = pickScen(f.row, 'bull'); if (fin(b) && fin(u)) co.tgSd = Math.max(0.001, (rate(u) - rate(b)) / 2.563); }
   f = find(rows, R.mv, v => v > 0); if (f) co.modelValue = f.v;
+  // Units: the math works in any consistent units (all $M with shares in M, or all $000s with shares in 000s). A share count
+  // in a different unit from the dollar figures shows up as a value per share off from the price by a power of 1,000.
+  if (co.price > 0 && co.shares > 0 && fin(co.netDebt) && fin(co.wacc) && fin(co.tg) && co.wacc > co.tg) {
+    const v0 = dcf(co, co.wacc, co.tg);
+    if (fin(v0) && v0 > 0 && Math.abs(Math.log(v0 / co.price)) > Math.log(30)) {
+      const k = Math.pow(1000, Math.max(-2, Math.min(2, Math.round(Math.log(v0 / co.price) / Math.log(1000)))));
+      if (k !== 1) { co.shares *= k; co.unitNote = `The share count was ${k > 1 ? 'multiplied' : 'divided'} by ${(k > 1 ? k : 1 / k).toLocaleString('en-US')} to match the model's dollar units. Check the shares box.`; }
+    }
+  }
   return co;
 }
 async function readFile(file) {
@@ -406,6 +415,7 @@ function implied(co, price) {
     const flat = {...co}; f = x => { flat.growth = g.map(() => x); return dcf(flat, co.wacc, co.tg, 0); };
   }
   let lo = -0.5, hi = 1.0;
+  if (!(f(hi) > f(lo))) return {n, model, flip: true};        // negative cash flow: more growth lowers the value
   if (!(f(lo) <= price)) return {n, model, under: true};
   if (!(f(hi) >= price)) return {n, model, over: true};
   for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (f(m) < price) lo = m; else hi = m; }
@@ -445,7 +455,7 @@ function rowHTML(co) {
       <div class="st" id="st-${co.id}"></div>
       <div class="right"><span class="edit">Check numbers</span><button class="x" type="button" data-rm="${co.id}" aria-label="Remove ${esc(tk(co))}">Remove</button></div></summary>
     <div class="ed"><div class="grid"><div class="fld"><label for="f-${co.id}-ticker">Ticker</label><div class="in"><input id="f-${co.id}-ticker" data-co="${co.id}" data-k="ticker" value="${esc(co.ticker)}"></div></div>${FIELDS.map(([k, l, u]) => inp(co, k, l, u, co[k])).join('')}</div>${yrs}
-      <p class="note">Dollar amounts in millions. Growth and rates in percent.</p></div>
+      <p class="note">Dollar amounts and shares in the same units as the model (usually millions). Growth and rates in percent.${co.unitNote ? ' <span class="warn">' + esc(co.unitNote) + '</span>' : ''}</p></div>
   </details>`;
 }
 function rowMeta(co) {
@@ -464,6 +474,7 @@ function assumeHTML(s) {
   const yrs = `for the next ${a.n} year${a.n > 1 ? 's' : ''}`;
   if (a.over) return `<p class="assume"><b>What today's price assumes:</b> <span class="down">more than 100% cash-flow growth a year ${yrs}. No growth rate in this DCF justifies the price.</span></p>`;
   if (a.under) return `<p class="assume"><b>What today's price assumes:</b> <span class="up">cash flow shrinking by half every year ${yrs}, and it would still be worth more than the price.</span></p>`;
+  if (a.flip) return `<p class="assume"><b>What today's price assumes:</b> <span class="mut">not shown, because this DCF's cash flow is negative, so more growth lowers its value instead of raising it.</span></p>`;
   if (a.g === null) return '';
   const mdl = a.model !== null ? ` The DCF's own forecast is about ${pctS(a.model)} a year${a.bull !== null ? `; its bull case about ${pctS(a.bull)}` : ''}.` : '';
   const top = a.bull !== null ? a.bull : (a.model !== null ? a.model + 0.05 : null);
@@ -550,7 +561,7 @@ async function pastView(ok, my) {
   let more = dd < -0.02 ? `Its worst drop along the way was <b>${pct(dd)}</b>, from ${fmtD(dates[dp])} to ${fmtD(dates[dt])}.` : 'It never dropped more than 2% along the way.';
   if (fin(beta)) more += ` When the market moved 10%, this mix tended to move about <b>${Math.max(0, Math.round(beta * 10))}%</b> the same way.`;
   $('#past').innerHTML = `<p class="say">${txt}</p><p class="vs">${more}</p>`;
-  $('#past-note').textContent = `Daily closes with dividends reinvested, ${fmtD(d0)} to ${fmtD(dates[dates.length - 1])}. Past prices are not a forecast.` + (ok.length < HOLD.filter(h => h.t && h.usd > 0).length ? ' Stocks without price history are left out.' : '');
+  $('#past-note').textContent = `Daily closes with dividends reinvested, ${fmtD(d0)} to ${fmtD(dates[dates.length - 1])}. Past prices are not a forecast.` + (ok.length < new Set(HOLD.filter(h => h.t && h.usd > 0).map(h => h.t)).size ? ' Stocks without price history are left out.' : '');
   PAST = {dates, mix, bench, usd}; $('#past-fig').hidden = false; drawPast();
 }
 function drawPast() {
@@ -575,14 +586,16 @@ function drawPast() {
 }
 const roPast = new ResizeObserver(() => drawPast());
 async function computeAlloc() {
-  const my = ++calcSeq, rows = HOLD.filter(h => h.t && h.usd > 0), where = $('#where'), sw = $('#swings'), st = $('#steady');
+  const my = ++calcSeq, where = $('#where'), sw = $('#swings'), st = $('#steady'), byT = new Map();
+  for (const h of HOLD) if (h.t && h.usd > 0) byT.set(h.t, (byT.get(h.t) || 0) + h.usd);
+  const rows = [...byT].map(([t, usd]) => ({t, usd})), dupes = HOLD.filter(h => h.t && h.usd > 0).length - rows.length;
   if (!rows.length) { const e = '<p class="empty">Type at least one stock and how many dollars are in it.</p>'; where.innerHTML = e; sw.innerHTML = ''; st.innerHTML = ''; clearPast(); return; }
   const total = rows.reduce((a, h) => a + h.usd, 0), mx = Math.max(...rows.map(h => h.usd));
   const order = rows.slice().sort((a, b) => b.usd - a.usd);
   const big = order.filter(h => h.usd / total > 0.4), subs = {};
   for (const h of rows) { const k = SECT[h.t] ? (SECT[h.t].sub || SECT[h.t].sector) : null; if (k) subs[k] = (subs[k] || 0) + h.usd; }
   const topSub = Object.entries(subs).sort((a, b) => b[1] - a[1])[0];
-  let say = `<b>${money(total)}</b> across ${rows.length} stock${rows.length > 1 ? 's' : ''}.`;
+  let say = `<b>${money(total)}</b> across ${rows.length} stock${rows.length > 1 ? 's' : ''}.` + (dupes ? ' <span class="mut">A ticker typed on more than one row is counted once, with its dollars added together.</span>' : '');
   if (big.length) say += ` <span class="warn"><b>${esc(big[0].t)}</b> is ${pct(big[0].usd / total)} of the money, more than the usual 40% limit for one stock.</span>`;
   if (topSub && rows.length > 1 && topSub[1] / total >= 0.6) say += ` ${pct(topSub[1] / total)} is in one industry: ${esc(topSub[0])}.`;
   where.innerHTML = `<p class="say">${say}</p>` + order.map(h => {
@@ -687,7 +700,8 @@ $('#fromdcf').addEventListener('click', () => {
 $('#clearhold').addEventListener('click', () => { HOLD = []; saveHold(); holdHTML(); allocLater(); });
 const planHash = () => '#plan=' + HOLD.filter(h => h.t && h.usd > 0).map(h => `${h.t}:${Math.round(h.usd)}`).join(',');
 function importPlan(hash) {
-  const items = decodeURIComponent(hash.slice(6)).split(',').map(x => x.split(':')).filter(p => /^[A-Z0-9-]{1,8}$/.test(p[0] || '') && +p[1] > 0).slice(0, 40).map(([t, d]) => ({t, usd: +d}));
+  let raw; try { raw = decodeURIComponent(hash.slice(6)); } catch { return false; }
+  const items = raw.split(',').map(x => x.split(':')).filter(p => /^[A-Z0-9-]{1,8}$/.test(p[0] || '') && +p[1] > 0).slice(0, 40).map(([t, d]) => ({t, usd: +d}));
   if (!items.length) return false;
   const mine = HOLD.filter(h => h.t || h.usd).map(h => ({t: h.t, usd: h.usd})), same = JSON.stringify(mine) === JSON.stringify(items);
   if (mine.length && !same) { try { localStorage.setItem('dcflab-hold-prev', JSON.stringify(mine)); } catch {} }
@@ -710,9 +724,13 @@ document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () =>
 const route = () => { if (location.hash.startsWith('#plan=') && importPlan(location.hash)) show('alloc', true); else show(location.hash.slice(1), true); };
 window.addEventListener('hashchange', route);
 document.addEventListener('keydown', e => { if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return; const i = +e.key; if (i >= 1 && i <= TABS.length) show(TABS[i - 1], true); });
-renderList(); recompute(); holdHTML(); computeAlloc(); pxLine(); roPast.observe($('#past-fig')); if (location.hash.startsWith('#plan=') && importPlan(location.hash)) show('alloc'); else show(location.hash.slice(1));
 getJSON('sectors.json').then(s => { if (s) { SECT = s; HOLD.forEach((h, i) => holdInfo(i)); allocLater(); } });
-QP.then(q => { if (q && q.px) { Q = q; recompute(); HOLD.forEach((h, i) => holdInfo(i)); allocLater(); } pxLine(); });
+const useQuotes = q => { if (!q || !q.px || (Q && Q.at === q.at)) return; Q = q; recompute(); HOLD.forEach((h, i) => holdInfo(i)); allocLater(); pxLine(); };
+QP.then(q => { useQuotes(q); pxLine(); });
+// 5. a page left open picks up each new price run (every 30 minutes on GitHub) while it is on screen
+setInterval(() => { if (document.visibilityState === 'visible') getJSON('data/quotes.json').then(useQuotes); }, 10 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Q && Date.now() - Date.parse(Q.at) > 40 * 60 * 1000) getJSON('data/quotes.json').then(useQuotes); });
+renderList(); recompute(); holdHTML(); computeAlloc(); pxLine(); roPast.observe($('#past-fig')); if (location.hash.startsWith('#plan=') && importPlan(location.hash)) show('alloc'); else show(location.hash.slice(1));
 }
 </script>
 </body>

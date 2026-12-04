@@ -32,8 +32,9 @@ names, and the SPY and XLI funds used as benchmarks. Refresh it about once a yea
 3. Open **Actions → prices** and run it once, or wait for the next scheduled run. The page then lives at
    `https://<your-user>.github.io/dcf-lab/`.
 
-GitHub pauses scheduled workflows after 60 days without activity in a public repository; the workflow re-enables itself on
-each scheduled run. If prices ever stop updating, open **Actions → prices** and press **Enable workflow** or **Run workflow**.
+GitHub pauses scheduled workflows after 60 days without activity in a public repository, so `.github/workflows/keepalive.yml`
+commits the date to `.github/keepalive` on the 1st of each month. If prices ever stop updating, open **Actions → prices** and
+press **Enable workflow** or **Run workflow**. (Pull before pushing from a computer: those monthly commits land on `main`.)
 
 ## Files
 

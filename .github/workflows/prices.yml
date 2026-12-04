@@ -14,7 +14,6 @@ permissions:
   contents: read
   pages: write
   id-token: write
-  actions: write
 
 concurrency:
   group: pages
@@ -29,27 +28,27 @@ jobs:
       - name: Which close the history should include
         id: close
         run: echo "day=$(python3 -I scripts/fetch_prices.py --print-close)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
+      # Restore the newest history cache (today's if any); save a new one only when this run fetched something.
+      - uses: actions/cache/restore@v4
         with:
           path: cache/hist
-          key: hist-${{ steps.close.outputs.day }}
-          restore-keys: hist-
+          key: hist-${{ steps.close.outputs.day }}-${{ github.run_id }}
+          restore-keys: |
+            hist-${{ steps.close.outputs.day }}-
+            hist-
       - name: Fetch prices
+        id: fetch
         run: python3 -I scripts/fetch_prices.py --tickers tickers.txt --cache cache/hist --out site
+      - if: steps.fetch.outputs.changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: cache/hist
+          key: hist-${{ steps.close.outputs.day }}-${{ github.run_id }}
       - name: Add the page
         run: cp index.html sectors.json site/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
-      # GitHub pauses scheduled workflows in a public repo after 60 days without activity; re-enabling keeps it running.
-      - name: Keep the schedule alive
-        if: github.event_name == 'schedule'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          curl -s -o /dev/null -w "keepalive %{http_code}\n" -X PUT -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/prices.yml/enable"
 
   deploy:
     needs: build
