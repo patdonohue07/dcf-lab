@@ -31,19 +31,19 @@ jobs:
       # Restore the newest history cache (today's if any); save a new one only when this run fetched something.
       - uses: actions/cache/restore@v4
         with:
-          path: cache/hist
-          key: hist-${{ steps.close.outputs.day }}-${{ github.run_id }}
+          path: cache
+          key: data-${{ steps.close.outputs.day }}-${{ github.run_id }}
           restore-keys: |
-            hist-${{ steps.close.outputs.day }}-
-            hist-
+            data-${{ steps.close.outputs.day }}-
+            data-
       - name: Fetch prices
         id: fetch
-        run: python3 -I scripts/fetch_prices.py --tickers tickers.txt --cache cache/hist --out site
+        run: python3 -I scripts/fetch_prices.py --tickers tickers.txt --cache cache/hist --fcache cache/fund --out site
       - if: steps.fetch.outputs.changed == 'true'
         uses: actions/cache/save@v4
         with:
-          path: cache/hist
-          key: hist-${{ steps.close.outputs.day }}-${{ github.run_id }}
+          path: cache
+          key: data-${{ steps.close.outputs.day }}-${{ github.run_id }}
       - name: Add the page
         run: cp index.html sectors.json site/
       - uses: actions/upload-pages-artifact@v3

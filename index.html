@@ -149,6 +149,22 @@ input.miss{border-color:var(--down);background:#160606}
 .warn{color:var(--amber)}
 #pastebox{display:flex;flex-direction:column;gap:8px}
 #pastetext{font:inherit;font-size:16px;color:var(--fg);background:var(--raise);border:1px solid var(--rule2);border-radius:2px;padding:10px;width:100%;min-height:120px;resize:vertical}
+.dot.amb{background:var(--amber)}
+.rc{margin:8px 0 0;font-size:14.5px;max-width:70ch}
+.rc summary{cursor:pointer;color:var(--mut);min-height:30px;padding:4px 0}
+.rc ul{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
+.rc li{display:grid;grid-template-columns:10px minmax(0,1fr);gap:10px;color:var(--mut);line-height:1.45}
+.rc li b{color:var(--fg);font-weight:500}
+.rc li .dot{margin-top:7px}
+.rc-none{margin:8px 0 0;font-size:14px}
+.fix{font:inherit;font-size:13px;color:var(--amber);background:none;border:1px solid var(--rule2);border-radius:2px;padding:3px 10px;margin-left:4px;cursor:pointer;min-height:30px}
+.fix:hover{border-color:var(--amber)}
+.madd{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.madd .in{width:220px}
+.madd input{text-transform:uppercase;font-weight:600;letter-spacing:.02em;padding-right:10px}
+.madd input::placeholder{text-transform:none;font-weight:400;letter-spacing:0}
+.mline{margin:6px 0 0;color:var(--mut);max-width:68ch;line-height:1.5}
+.mline b{color:var(--fg);font-weight:500}
 @media(max-width:600px){.hrow{grid-template-columns:92px minmax(0,1fr) auto}.hrow .info{grid-column:1/-1;grid-row:2}.two{grid-template-columns:52px minmax(0,1fr) 104px}.say{font-size:17px}}
 </style>
 </head>
@@ -157,6 +173,7 @@ input.miss{border-color:var(--down);background:#160606}
   <nav class="tabs" role="tablist" aria-label="Views">
     <button class="tab" role="tab" id="t-odds" data-tab="odds" aria-selected="true"><kbd>1</kbd>Odds</button>
     <button class="tab" role="tab" id="t-alloc" data-tab="alloc" aria-selected="false"><kbd>2</kbd>Allocation</button>
+    <button class="tab" role="tab" id="t-mkt" data-tab="mkt" aria-selected="false"><kbd>3</kbd>Market check</button>
   </nav>
   <div class="safe">Files stay on your computer</div></div></header>
 <main class="wrap">
@@ -192,6 +209,7 @@ input.miss{border-color:var(--down);background:#160606}
       <li>A DCF gives one number, but its growth rate, discount rate (WACC) and long-term growth are all guesses.</li>
       <li>The lab reruns each DCF 5,000 times, moving those guesses up and down within the analyst's own bear-to-bull range, and counts how often the answer beats today's price.</li>
       <li>High odds mean the stock still looks cheap even if the guesses are a bit off. Low odds mean even the hopeful guesses don't justify today's price.</li>
+      <li>The reality check under each stock compares the DCF's numbers with what the company has actually reported (free cash flow, debt, cash, shares, past growth) and with a standard discount rate worked out from the market. It does not change the odds; it shows which inputs to question, and "Use the reported…" buttons fix stale share counts and net debt in one click.</li>
       <li>It only knows what's in the DCF. Files are never uploaded. The numbers read from them are kept only in this browser so they are still there next visit; Start over clears them. "Copy a link to these results" puts the numbers (not the file) in a link for the group.</li>
     </ul>
   </details>
@@ -241,6 +259,31 @@ input.miss{border-color:var(--down);background:#160606}
       <li>Swings use the last two years of daily price moves. Two stocks "move together" when they tend to rise and fall on the same days.</li>
       <li>Share of the swings is how much each stock adds to the ups and downs of the whole group, counting how it moves with the others. A stock can be a small share of the money and a big share of the swings.</li>
       <li>The steadier split gives every stock the same share of the swings (risk parity, from portfolio theory). It says nothing about which stocks are cheap: that is the Odds tab. Holdings are saved only in your own browser.</li>
+    </ul>
+  </details>
+</section>
+
+<section id="p-mkt" role="tabpanel" aria-labelledby="t-mkt" hidden>
+  <h1>What is today's price already counting on?</h1>
+  <p class="lead">No DCF needed. Type any stock: from its reported cash flow and today's price, the lab shows how much cash it returns for the price, how much growth the price needs, and how bumpy the ride has been.</p>
+  <section class="step" aria-labelledby="m1s">
+    <div class="sh"><span class="n">1</span><h2 id="m1s">The stocks</h2></div>
+    <div class="madd"><div class="in"><input id="mkt-in" list="tick-list" placeholder="Ticker, like GE" aria-label="Ticker to check" autocomplete="off" spellcheck="false"></div>
+      <button class="btn pri" id="mkt-add" type="button">Check it</button>
+      <button class="btn ghost" id="mkt-from" type="button">Add the DCF and holdings stocks</button>
+      <button class="btn ghost" id="mkt-clear" type="button" hidden>Clear</button></div>
+  </section>
+  <section class="step" aria-labelledby="m2s">
+    <div class="sh"><span class="n">2</span><h2 id="m2s">The check</h2></div>
+    <div id="mkt"></div>
+  </section>
+  <details class="how">
+    <summary>How this works</summary>
+    <ul>
+      <li>Reported numbers (free cash flow, revenue, debt, cash, shares) come from the companies' filings through Yahoo Finance and refresh weekly; prices refresh about every 30 minutes on trading days.</li>
+      <li>Free cash flow is the cash the business brings in minus what it spends on equipment and buildings, after interest. Cash return is the last 12 months of it divided by the stock's market value. "The middle stock" is the median of its sector in the Russell 1000.</li>
+      <li>Growth priced in runs a 10-year DCF backwards: starting from the last 12 months' free cash flow, it finds the yearly growth that makes the company worth exactly its market value, with 2.5% a year after year 10. The return shareholders want is today's 10-year Treasury yield plus 5% times the stock's beta, adjusted toward 1 as is standard.</li>
+      <li>The track record is the last three years of reported revenue and free cash flow growth. Cash flow can be lumpy, so a strange year is pointed out. Free cash flow says little about banks, insurers and property owners. None of this is a forecast.</li>
     </ul>
   </details>
 </section>
@@ -390,6 +433,52 @@ async function hist(t) {
 }
 const etTime = iso => { try { return new Date(iso).toLocaleString('en-US', {timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) + ' ET'; } catch { return iso; } };
 
+// ---------- reported financials (data/fund/<T>.json, weekly) and two years of daily moves: reality checks and the Market check tab
+const FUND = {}, RISK = {};
+async function getFund(t) {
+  const q = Q || await QP; if (!t || !q || !Array.isArray(q.fund) || !q.fund.includes(t)) return null;
+  const key = (q.fweek || '') + '|' + t;
+  if (!(key in FUND)) FUND[key] = getJSON('data/fund/' + encodeURIComponent(t) + '.json?w=' + (q.fweek || '')).then(f => { if (f && f.t) return f; delete FUND[key]; return null; });
+  return FUND[key];
+}
+// Yearly swing, worst drop and beta against SPY (raw, and adjusted toward 1 the standard way: 0.67 x raw + 0.33)
+function riskOf(t) {
+  const key = ((Q && Q.last_close) || '') + '|' + t;
+  if (!(key in RISK)) RISK[key] = Promise.all([hist(t), hist('SPY')]).then(([h, m]) => {
+    if (!h || h.d.length < 120) { delete RISK[key]; return null; }
+    const mp = m ? new Map(m.d.map((d, i) => [d, m.c[i]])) : null, a = [], xy = []; let peak = h.c[0], dd = 0;
+    for (let i = 1; i < h.d.length; i++) {
+      const r = h.c[i] / h.c[i - 1] - 1; a.push(r); peak = Math.max(peak, h.c[i]); dd = Math.min(dd, h.c[i] / peak - 1);
+      if (mp && mp.has(h.d[i]) && mp.has(h.d[i - 1])) xy.push([mp.get(h.d[i]) / mp.get(h.d[i - 1]) - 1, r]);
+    }
+    const ma = avg(a), vol = Math.sqrt(a.reduce((s, x) => s + (x - ma) ** 2, 0) / (a.length - 1) * 252);
+    let beta = null;
+    if (xy.length >= 120) { const mx = avg(xy.map(p => p[0])), my = avg(xy.map(p => p[1])); let cv = 0, vr = 0; for (const [x, y] of xy) { cv += (x - mx) * (y - my); vr += (x - mx) ** 2; } beta = vr > 0 ? cv / vr : null; }
+    return {beta, adj: fin(beta) ? 0.67 * beta + 0.33 : null, vol, dd};
+  });
+  return RISK[key];
+}
+const rfNow = () => Q && fin(Q.rf) && Q.rf > 0 ? Q.rf : 0.045, ERP = 0.05;
+const costEq = rk => rk && fin(rk.adj) ? Math.min(0.16, Math.max(0.06, rfNow() + rk.adj * ERP)) : null;
+// Market-based WACC: cost of equity above; debt at the Treasury yield + 1.5 points after 21% tax; weights at market value
+function mktWacc(rk, cap, debt) {
+  const ke = costEq(rk); if (ke === null || !(cap > 0)) return null;
+  const D = Math.max(0, debt || 0), kd = (rfNow() + 0.015) * (1 - 0.21);
+  return {w: Math.min(0.15, Math.max(0.05, (cap * ke + D * kd) / (cap + D))), ke, beta: rk.adj};
+}
+// Yearly growth over the last (up to) three reported years, when both ends are positive
+function growthOf(rows) {
+  const r = (rows || []).slice(-4); if (r.length < 3) return null;
+  const a = r[0][1], b = r[r.length - 1][1], n = r.length - 1;
+  return a > 0 && b > 0 ? {g: Math.pow(b / a, 1 / n) - 1, from: r[0][0].slice(0, 4), to: r[r.length - 1][0].slice(0, 4)} : null;
+}
+// The pace to hold a forecast against: revenue growth, or cash-flow growth when it is higher (but not more than 10 points above revenue's)
+const trackOf = (rg, fg) => rg ? Math.max(rg.g, fg ? Math.min(fg.g, rg.g + 0.1) : -1) : fg ? fg.g : null;
+const trackTxt = (rg, fg) => rg || fg ? `Over ${(rg || fg).from}–${(rg || fg).to}${rg ? ` revenue grew <b>${pctS(rg.g)}</b> a year` : ''}${rg && fg ? ' and' : ''}${fg ? ` free cash flow ${pctS(fg.g)} a year` : ''}.` : '';
+const bigM = x => { if (!fin(x)) return '—'; const a = Math.abs(x), sg = x < 0 ? '−$' : '$'; return a >= 1e12 ? sg + (a / 1e12).toFixed(2) + 'T' : a >= 1e9 ? sg + (a / 1e9).toFixed(a >= 1e11 ? 0 : 1) + 'B' : a >= 1e6 ? sg + Math.round(a / 1e6).toLocaleString('en-US') + 'M' : sg + Math.round(a).toLocaleString('en-US'); };
+const fmtSh = x => (x / 1e6).toLocaleString('en-US', {maximumFractionDigits: 1}) + 'M';
+const asOf = d => { try { return new Date(d + 'T12:00:00').toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'}); } catch { return d; } };
+
 // ---------- the DCF and the 5,000 runs
 function flows(co, shift) {
   if (co.mode === 'series') return co.series.map((f, i) => ({p: co.periods[i], f: f * Math.pow(1 + shift, co.periods[i])}));
@@ -434,7 +523,7 @@ function implied(co, price) {
 // and long-term growth (that spread, or 0.5 points). Part of each move is shared across stocks: rates and the sector move together.
 // "Today's price" is the live price when the price job covers the ticker, else the price in the DCF file.
 function runs(co) {
-  const N = SIMS, zr = ZR, zs = ZS, z = normals(hash((co.ticker || co.id) + co.file), 3 * N), gs = co.gSd ?? 0.03, ts = co.tgSd ?? 0.005;
+  const N = SIMS, zr = ZR, zs = ZS, z = normals(hash(co.ticker || co.name || co.id), 3 * N), gs = co.gSd ?? 0.03, ts = co.tgSd ?? 0.005;
   const lp = co.sample ? null : live(co.ticker), price = lp ?? co.price, V = new Float64Array(N); let up = 0;
   for (let s = 0; s < N; s++) {
     const eg = gs * (Math.sqrt(0.4) * zs[s] + Math.sqrt(0.6) * z[3 * s]);
@@ -482,6 +571,74 @@ function importDcfs(hash) {
   return true;
 }
 let tm; const later = () => { clearTimeout(tm); tm = setTimeout(recompute, 220); };
+
+// ---------- reality check: the DCF's inputs against reported numbers and a market-based discount rate
+function dcfGrowth(co) {
+  if (co.mode === 'series') { const v = co.series, n = v.length; return n > 1 && v[0] > 0 && v[n - 1] > 0 ? Math.pow(v[n - 1] / v[0], 1 / (co.periods[n - 1] - co.periods[0] || n - 1)) - 1 : null; }
+  const g = co.growth.filter(fin); return g.length ? Math.pow(g.reduce((a, x) => a * (1 + x), 1), 1 / g.length) - 1 : null;
+}
+function tvShare(co) {
+  const fl = flows(co, 0); if (!fl.length) return null; let pv = 0; for (const x of fl) pv += x.f / Math.pow(1 + co.wacc, x.p);
+  const L = fl[fl.length - 1], tv = L.f * (1 + co.tg) / (co.wacc - co.tg) / Math.pow(1 + co.wacc, L.p);
+  return pv + tv > 0 && tv > 0 ? tv / (pv + tv) : null;
+}
+async function checkDcf(co, price) {
+  if (co.sample || !co.ticker) return null;
+  const [f, rk] = await Promise.all([getFund(co.ticker), riskOf(co.ticker)]);
+  if (!f) return {none: true};
+  const it = [], add = (lvl, name, txt, fix) => it.push({lvl, name, txt, fix});
+  const rs = f.shares && f.shares[1] > 0 ? f.shares[1] : null;
+  // DCFs keep shares and dollars in the same unit (usually millions); the reported share count tells which.
+  const k = rs && co.shares > 0 ? Math.log(rs / co.shares) / Math.log(1000) : NaN, u = fin(k) && Math.abs(k - Math.round(k)) < 0.15 ? Math.pow(1000, Math.round(k)) : null;
+  if (rs && !u) add('bad', 'shares', `<b>Shares:</b> the DCF's share count (${co.shares.toLocaleString('en-US')}) doesn't line up with the reported ${fmtSh(rs)} in any usual unit, so its dollar amounts can't be checked. Look at the shares box.`, {k: 'shares', v: rs / 1e6, label: 'Use the reported count (in millions)'});
+  if (rs && u) {
+    const r = co.shares * u / rs - 1, lvl = Math.abs(r) <= 0.03 ? 'ok' : Math.abs(r) <= 0.1 ? 'amb' : 'bad';
+    add(lvl, 'shares', lvl === 'ok' ? `<b>Shares</b> match the latest report (${fmtSh(rs)}, ${asOf(f.shares[0])}).`
+      : `<b>Shares:</b> the DCF uses ${fmtSh(co.shares * u)}; the latest report (${asOf(f.shares[0])}) shows ${fmtSh(rs)}. ${r > 0 ? 'More shares lower' : 'Fewer shares raise'} the value of each one.${lvl === 'amb' ? ' Counts that include options run a little higher, so a small gap can be fine.' : ''}`,
+      lvl === 'ok' ? null : {k: 'shares', v: rs / u, label: 'Use the reported count'});
+  }
+  if (u && f.debt && f.cash && price > 0 && rs) {
+    const rn = f.debt[1] - f.cash[1], dn = co.netDebt * u, ps = (dn - rn) / rs, x = Math.abs(ps) / price, lvl = x <= 0.02 ? 'ok' : x <= 0.08 ? 'amb' : 'bad';
+    add(lvl, 'net debt', `<b>Net debt:</b> the DCF uses ${bigM(dn)}; the latest report (${asOf(f.debt[0])}) shows ${bigM(rn)}: debt ${bigM(f.debt[1])}, leases included, minus cash ${bigM(f.cash[1])}.${lvl !== 'ok' ? ` The gap moves the value by about ${money(Math.abs(ps), 2)} a share.` : ''}`,
+      lvl === 'ok' ? null : {k: 'netDebt', v: rn / u, label: 'Use the reported net debt'});
+  }
+  const base = co.mode === 'series' ? co.series[0] : co.fcf0;
+  if (u && f.fcfTTM && fin(base)) {
+    const ia = f.int && fin(f.int[1]) ? Math.abs(f.int[1]) * 0.79 : 0, a3 = (f.fcf || []).slice(-3);
+    const ttm = f.fcfTTM[1] + ia, av = a3.length === 3 ? avg(a3.map(x => x[1])) + ia : null, b = base * u, hi = Math.max(ttm, av ?? ttm), lo = Math.min(ttm, av ?? ttm);
+    const lvl = hi <= 0 ? (b > 0 ? 'bad' : 'ok') : b > hi * 1.8 ? 'bad' : b > hi * (co.mode === 'series' ? 1.4 : 1.25) ? 'amb' : b < lo * 0.6 ? 'amb' : 'ok';
+    add(lvl, 'starting cash flow', `<b>Starting cash flow:</b> the DCF's ${co.mode === 'series' ? 'first forecast year' : 'starting year'} is ${bigM(b)}; the company reported ${bigM(ttm)} of free cash flow${ia ? ' before interest' : ''} over the last 12 months${av !== null ? ` and ${bigM(av)} a year on average over ${a3[0][0].slice(0, 4)}–${a3[2][0].slice(0, 4)}` : ''}.` +
+      (lvl === 'ok' ? '' : b < lo ? ' The DCF starts lower, which is cautious.' : hi <= 0 ? ' The company has not been producing cash, so this needs a reason.' : lvl === 'bad' ? ' The DCF starts far above what the company has actually produced.' : ' The DCF starts above what the company has produced lately.'));
+  }
+  const m = dcfGrowth(co), rg = growthOf(f.rev), fg = growthOf(f.fcf), ref = trackOf(rg, fg);
+  if (fin(m) && ref !== null) {
+    const lvl = m <= ref + 0.02 ? 'ok' : m <= ref + 0.06 ? 'amb' : 'bad';
+    add(lvl, 'growth', `<b>Growth:</b> the DCF grows cash flow about <b>${pctS(m)}</b> a year. ${trackTxt(rg, fg)}` + (lvl === 'amb' ? ' The forecast is faster than its recent record.' : lvl === 'bad' ? ' The forecast is far faster than its recent record, so it needs a strong reason.' : ''));
+  }
+  const cap = price > 0 && rs ? price * rs : null, mw = mktWacc(rk, cap, f.debt && f.debt[1]);
+  if (mw && fin(co.wacc)) {
+    const d = co.wacc - mw.w, lvl = Math.abs(d) <= 0.01 ? 'ok' : Math.abs(d) <= 0.025 ? 'amb' : 'bad', alt = mw.w > co.tg + 0.005 ? dcf(co, mw.w, co.tg) : NaN;
+    add(lvl, 'discount rate', `<b>Discount rate:</b> the DCF uses ${pct(co.wacc, 1)}. A standard estimate from today's 10-year Treasury yield (${pct(rfNow(), 1)}), how much the stock moves with the market (beta ${mw.beta.toFixed(2)}) and a 5% market premium gives <b>${pct(mw.w, 1)}</b>.` +
+      (lvl !== 'ok' && fin(alt) ? ` At ${pct(mw.w, 1)} the DCF would say ${money(alt, 2)} a share${d < 0 ? '; a lower rate makes a stock look more valuable' : ''}.` : ''));
+  }
+  if (fin(co.tg)) add(co.tg > 0.045 ? 'bad' : co.tg > 0.035 ? 'amb' : 'ok', 'long-term growth', co.tg > 0.035 ? `<b>Long-term growth:</b> ${pct(co.tg, 1)} a year forever is above the usual 2–3%, roughly the economy's long-run pace.` : `<b>Long-term growth</b> of ${pct(co.tg, 1)} a year is within the usual range.`);
+  const tv = tvShare(co);
+  if (fin(tv)) add(tv > 0.85 ? 'amb' : 'ok', 'value after the forecast', tv > 0.85 ? `<b>Where the value comes from:</b> ${pct(tv)} of it comes from after the last forecast year, so the long-term guesses decide the answer.` : `<b>Where the value comes from:</b> ${pct(tv)} from after the forecast years, which is typical.`);
+  return {items: it};
+}
+const CHK = {}, RCOPEN = {}; let chkSeq = 0;
+function checkHTML(co, c) {
+  if (!c) return '';
+  if (c.none) return `<p class="rc-none msg">No reported financials on file for ${esc(co.ticker)}, so its inputs can't be checked.</p>`;
+  const flags = c.items.filter(x => x.lvl !== 'ok'), red = c.items.some(x => x.lvl === 'bad'), open = RCOPEN[co.id] ?? red;
+  const rank = {bad: 0, amb: 1, ok: 2}, items = c.items.slice().sort((a, b) => rank[a.lvl] - rank[b.lvl]);
+  const head = flags.length ? `<b class="${red ? 'down' : 'amb'}">${flags.length} thing${flags.length > 1 ? 's' : ''} to look at</b>` : '<b class="up">the inputs line up with the reported numbers</b>';
+  return `<details class="rc" data-co="${co.id}"${open ? ' open' : ''}><summary>Reality check: ${head}</summary><ul>${items.map(x => `<li><span class="dot ${x.lvl}"></span><span>${x.txt}${x.fix ? ` <button class="fix" type="button" data-fix="${x.fix.k}" data-co="${co.id}" data-v="${+x.fix.v.toPrecision(8)}">${esc(x.fix.label)}</button>` : ''}</span></li>`).join('')}</ul></details>`;
+}
+function fillChecks() {
+  const my = ++chkSeq;
+  for (const s of RES) checkDcf(s.co, s.price).then(c => { if (my !== chkSeq) return; CHK[s.co.id] = c; const el = $('#rc-' + s.co.id); if (el) el.innerHTML = checkHTML(s.co, c); });
+}
 
 // ---------- Odds tab
 const tk = co => co.ticker || co.name.split(' ')[0] || 'Stock';
@@ -537,10 +694,11 @@ function renderOdds() {
     const X = x => (x - a) / (b - a) * 100, xp = X(s.price), note = s.isLive ? (Math.abs(s.price / c.price - 1) > 0.005 ? ` <span class="mut">(live; the DCF file used ${money(c.price, 2)})</span>` : ' <span class="mut">(live)</span>') : ' <span class="mut">(from the DCF file)</span>';
     return `<div class="vrow"><div class="odds"><span class="big ${vc}">${tens(s.up)}</span><span class="of">out of 10 runs</span></div>
       <div class="body"><div class="vt"><span class="tk">${esc(tk(c))}</span><span class="nm">${esc(c.name)}</span><span class="verdict ${vc}">${vt}</span></div>
-      <p class="vs">In <b>${tens(s.up).toLowerCase()} out of 10</b> runs it came out worth more than today's price of <b>${money(s.price, 2)}</b>${note}. The DCF itself says <b>${money(s.base, 2)}</b>; most runs land between ${money(s.p10)} and ${money(s.p90)}.</p>${assumeHTML(s)}
+      <p class="vs">In <b>${tens(s.up).toLowerCase()} out of 10</b> runs it came out worth more than today's price of <b>${money(s.price, 2)}</b>${note}. The DCF itself says <b>${money(s.base, 2)}</b>; most runs land between ${money(s.p10)} and ${money(s.p90)}.</p>${assumeHTML(s)}<div id="rc-${c.id}">${checkHTML(c, CHK[c.id])}</div>
       <div class="track" aria-label="Most runs between ${money(s.p10)} and ${money(s.p90)}; today ${money(s.price, 2)}"><i class="rng" style="left:${X(s.p10).toFixed(2)}%;width:${(X(s.p90) - X(s.p10)).toFixed(2)}%"></i><i class="mid" style="left:${X(s.base).toFixed(2)}%"></i><i class="now" style="left:${xp.toFixed(2)}%"><span style="${xp > 88 ? 'transform:translateX(-100%)' : xp < 12 ? 'transform:none' : ''}">today ${money(s.price)}</span></i></div>
       <div class="ends"><span>Low ${money(s.p10)}</span><span>High ${money(s.p90)}</span></div></div></div>`;
   }).join('') + `<p class="msg">Amber bar: where most runs land. Black line: the DCF's own answer. Dashed line: today's price.</p><div class="btns"><button class="btn" id="copy" type="button">Copy the results</button><button class="btn" id="sharedcf" type="button">Copy a link to these results</button></div>`;
+  fillChecks();
 }
 
 // ---------- Allocation tab: holdings, live prices, two years of daily moves
@@ -727,17 +885,25 @@ $('#list').addEventListener('input', e => {
   const el = e.target, co = cos.find(c => c.id === el.dataset.co); if (!co) return; const k = el.dataset.k;
   if (k === 'ticker') { co.ticker = el.value.trim().toUpperCase().replace(/\./g, '-').slice(0, 8); later(); return; }
   let v = toNum(el.value); if (v !== null && isRate(k)) v /= 100;
+  if ((k === 'shares' || k === 'price') && co.unitNote) { delete co.unitNote; const w = el.closest('.ed')?.querySelector('.note .warn'); if (w) w.remove(); }
   if (/^s\d+$/.test(k)) co.series[+k.slice(1)] = v; else if (/^g\d+$/.test(k)) co.growth[+k.slice(1)] = v; else co[k] = v;
   rowMeta(co); later();
 });
+$('#vals').addEventListener('toggle', e => { const d = e.target; if (d.classList && d.classList.contains('rc')) RCOPEN[d.dataset.co] = d.open; }, true);
 $('#vals').addEventListener('click', e => {
+  const fx = e.target.closest('[data-fix]');
+  if (fx) {
+    const co = cos.find(c => c.id === fx.dataset.co), v = +fx.dataset.v; if (!co || !fin(v)) return;
+    co[fx.dataset.fix] = v; delete co.unitNote; renderList(); recompute();
+    toast(fx.dataset.fix === 'shares' ? `${tk(co)} now uses the reported share count.` : `${tk(co)} now uses the reported net debt.`); return;
+  }
   if (e.target.closest('#sharedcf')) {
     const real = cos.filter(c => !c.sample && ready(c));
     if (!real.length) { toast('Only the made-up examples are loaded. Add a real DCF to share it.'); return; }
     copyText(location.origin + location.pathname + '#dcf=' + b64e(JSON.stringify(real.map(c => toData(c, true))))); return;
   }
   if (!e.target.closest('#copy') || !RES.length) return;
-  copyText(['Odds each stock is worth more than today\'s price (DCF Lab, 5,000 runs per DCF):', ...RES.map(s => `${tk(s.co)}: ${tens(s.up).toLowerCase()} in 10 runs above today's ${money(s.price, 2)}. DCF says ${money(s.base, 2)}; most runs ${money(s.p10)}–${money(s.p90)}. ${verdict(s.up)[0]}.${s.imp && fin(s.imp.g) ? ` Today's price assumes about ${pctS(s.imp.g)} cash-flow growth a year (DCF forecast ${fin(s.imp.model) ? pctS(s.imp.model) : 'n/a'}).` : ''}`)].join('\n'));
+  copyText(['Odds each stock is worth more than today\'s price (DCF Lab, 5,000 runs per DCF):', ...RES.map(s => `${tk(s.co)}: ${tens(s.up).toLowerCase()} in 10 runs above today's ${money(s.price, 2)}. DCF says ${money(s.base, 2)}; most runs ${money(s.p10)}–${money(s.p90)}. ${verdict(s.up)[0]}.${s.imp && fin(s.imp.g) ? ` Today's price assumes about ${pctS(s.imp.g)} cash-flow growth a year (DCF forecast ${fin(s.imp.model) ? pctS(s.imp.model) : 'n/a'}).` : ''}${(c => c && c.items ? ` Reality check: ${c.items.some(x => x.lvl !== 'ok') ? 'look at ' + c.items.filter(x => x.lvl !== 'ok').map(x => x.name).join(', ') : 'inputs line up with reported numbers'}.` : '')(CHK[s.co.id])}`)].join('\n'));
 });
 $('#hold').addEventListener('input', e => {
   const el = e.target, i = +el.dataset.h; if (!HOLD[i]) return;
@@ -757,13 +923,16 @@ $('#fromdcf').addEventListener('click', () => {
 $('#clearhold').addEventListener('click', () => { HOLD = []; saveHold(); holdHTML(); allocLater(); });
 // "BA 5000", "GE: $2,000", "LDOS 3k", "2000 GE": one stock per line (or separated by ";" or ", " before a ticker)
 function parseList(text) {
-  const out = [], bad = [];
-  for (const part of text.split(/\n|;|,(?=\s*\$?[A-Za-z])/)) {
+  const out = [], bad = [], AMT = String.raw`\$?\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?|\.\d+)\s*([kKmM])?(?![A-Za-z])`, TK = String.raw`\$?([A-Za-z][A-Za-z0-9.\-]{0,7})`;
+  const val = (a, u) => parseFloat(a.replace(/,/g, '')) * (u ? (/k/i.test(u) ? 1e3 : 1e6) : 1);
+  for (const part of text.split(/\n|;/)) {
     const ln = part.trim(); if (!ln) continue;
-    let m = /^\$?([A-Za-z][A-Za-z0-9.\-]{0,7})[\s:=,]+\$?\s*([\d,]*\.?\d+)\s*([kKmM])?\b/.exec(ln), t, a, u;
-    if (m) [, t, a, u] = m; else { m = /^\$?\s*([\d,]*\.?\d+)\s*([kKmM])?[\s:=,]+([A-Za-z][A-Za-z0-9.\-]{0,7})$/.exec(ln); if (m) [, a, u, t] = m; }
-    const v = m ? parseFloat(a.replace(/,/g, '')) * (u ? (/k/i.test(u) ? 1e3 : 1e6) : 1) : NaN;
-    if (m && v > 0) out.push({t: t.toUpperCase().replace(/\./g, '-'), usd: Math.round(v)}); else bad.push(ln);
+    const before = out.length; let m, rest = ln;
+    // ticker then amount ("BA 5000, GE $2,000") or amount then ticker ("5000 BA")
+    const fwd = new RegExp(TK + String.raw`[\s:=]*` + AMT, 'g'), back = new RegExp('^' + AMT + String.raw`[\s:=]+` + TK + '$');
+    if ((m = back.exec(ln))) { const v = val(m[1], m[2]); if (v > 0) out.push({t: m[3].toUpperCase().replace(/\./g, '-'), usd: Math.round(v)}); rest = ''; }
+    else while ((m = fwd.exec(ln))) { const v = val(m[2], m[3]); if (v > 0) out.push({t: m[1].toUpperCase().replace(/\./g, '-'), usd: Math.round(v)}); rest = rest.replace(m[0], ''); }
+    if (out.length === before || /[A-Za-z]{1,8}/.test(rest.replace(/\b(and|usd|dollars?)\b/gi, ''))) bad.push(ln);
   }
   return {out, bad};
 }
@@ -774,7 +943,7 @@ $('#pasteadd').addEventListener('click', () => {
   HOLD = HOLD.filter(h => h.t || h.usd);
   for (const it of out) { const ex = HOLD.find(h => h.t === it.t); if (ex) ex.usd = it.usd; else HOLD.push(it); }
   saveHold(); holdHTML(); allocLater(); $('#pastetext').value = ''; $('#pastebox').hidden = true;
-  toast(`Added ${out.length} stock${out.length > 1 ? 's' : ''}` + (bad.length ? `; skipped ${bad.length} line${bad.length > 1 ? 's' : ''} it couldn't read.` : '.'));
+  toast(`Added ${out.length} stock${out.length > 1 ? 's' : ''}` + (bad.length ? `; skipped ${bad.length} line${bad.length > 1 ? 's' : ''} it couldn't fully read.` : '.'));
 });
 const planHash = () => '#plan=' + HOLD.filter(h => h.t && h.usd > 0).map(h => `${h.t}:${Math.round(h.usd)}`).join(',');
 function importPlan(hash) {
@@ -791,7 +960,81 @@ function importPlan(hash) {
 $('#share').addEventListener('click', () => copyText(location.origin + location.pathname + planHash()));
 $('#planmsg').addEventListener('click', e => { if (!e.target.closest('#restore')) return; try { HOLD = JSON.parse(localStorage.getItem('dcflab-hold-prev') || '[]'); } catch { HOLD = []; } saveHold(); holdHTML(); allocLater(); $('#planmsg').hidden = true; });
 $('#steady').addEventListener('click', e => { if (e.target.closest('#copyalloc') && $('#steady').dataset.copy) copyText($('#steady').dataset.copy); });
-const TABS = ['odds', 'alloc'];
+// ---------- Market check tab: no DCF, just reported numbers and today's price
+let MKT = [];
+try { MKT = (JSON.parse(localStorage.getItem('dcflab-mkt') || '[]') || []).filter(t => typeof t === 'string' && /^[A-Z0-9-]{1,8}$/.test(t)).slice(0, 30); } catch { MKT = []; }
+const saveMkt = () => { try { localStorage.setItem('dcflab-mkt', JSON.stringify(MKT)); } catch {} };
+const normT = x => String(x).trim().toUpperCase().replace(/\./g, '-').replace(/[^A-Z0-9-]/g, '').slice(0, 8);
+function addMkt(list) { let n = 0; for (const t of list.map(normT).filter(Boolean)) if (!MKT.includes(t) && MKT.length < 30) { MKT.push(t); n++; } saveMkt(); renderMkt(); return n; }
+// The yearly free-cash-flow growth for 10 years (then 2.5% a year) that makes the stock worth exactly its market value
+function pricedIn(F0, cap, r, tg = 0.025, n = 10) {
+  const val = g => { let pv = 0, f = F0; for (let t = 1; t <= n; t++) { f *= 1 + g; pv += f / Math.pow(1 + r, t); } return pv + f * (1 + tg) / (r - tg) / Math.pow(1 + r, n); };
+  let lo = -0.3, hi = 0.6; if (val(lo) >= cap) return {under: true}; if (val(hi) <= cap) return {over: true};
+  for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (val(m) < cap) lo = m; else hi = m; }
+  return {g: (lo + hi) / 2};
+}
+const MCOPY = {};
+function mktCard({t, f, rk}) {
+  const p = live(t), s = SECT[t], name = (s && s.name) || (Q && Q.names && Q.names[t]) || t, sec = s && s.sector, rm = `<button class="x" type="button" data-mrm="${esc(t)}" aria-label="Remove ${esc(t)}">Remove</button>`;
+  if (p === null && !f && !rk) return `<div class="vrow"><div class="odds"><span class="big" style="color:var(--faint)">—</span></div><div class="body"><div class="vt"><span class="tk">${esc(t)}</span>${rm}</div><p class="vs"><span class="warn">No data for ${esc(t)}.</span> Check the spelling. A US stock outside the Russell 1000 has to be added to the price list first.</p></div></div>`;
+  const rs = f && f.shares && f.shares[1] > 0 ? f.shares[1] : null, cap = p && rs ? p * rs : null, lines = [], cp = [t];
+  const noFcf = sec === 'Financials' || sec === 'Real Estate';
+  let big = '—', bigc = '', vt = '', vc = '';
+  if (f && f.fcfTTM && cap && !noFcf) {
+    const y = f.fcfTTM[1] / cap, md = Q && Q.sect && sec ? Q.sect[sec] : null;
+    if (y <= 0) lines.push(`<b>Cash return:</b> free cash flow was negative over the last 12 months (${bigM(f.fcfTTM[1])}).`);
+    else {
+      const cmp = md ? (y > md[0] * 1.25 ? '<span class="up">more cash for the price than most</span>' : y < md[0] * 0.8 ? '<span class="down">less cash for the price than most</span>' : '<span class="amb">about typical</span>') : '';
+      lines.push(`<b>Cash return:</b> over the last 12 months it produced free cash flow worth <b>${pct(y, 1)}</b> of its market value.${md ? ` The middle ${esc(sec)} stock is at ${pct(md[0], 1)}, so this is ${cmp}.` : ''}`);
+    }
+    cp.push(`cash return ${pct(y, 1)}${md ? ` (sector median ${pct(md[0], 1)})` : ''}`);
+  }
+  const ke = costEq(rk), rg = f ? growthOf(f.rev) : null, fg = f ? growthOf(f.fcf) : null, ref = trackOf(rg, fg);
+  if (noFcf) lines.push('Free cash flow says little about banks, insurers and property owners, so the growth priced in is not worked out here.');
+  else if (f && f.fcfTTM && cap && ke) {
+    const F0 = f.fcfTTM[1], a3 = (f.fcf || []).slice(-3), av = a3.length === 3 ? avg(a3.map(x => x[1])) : null;
+    if (F0 <= 0) lines.push('<b>Growth priced in:</b> can\'t be worked out, because free cash flow was negative over the last 12 months.');
+    else if (F0 < cap * 0.01) lines.push(`<b>Growth priced in:</b> not worked out, because the last 12 months' free cash flow (${bigM(F0)}) is too small next to the stock's value for the answer to mean much.${av !== null && av > 0 ? ` The 3-year average was ${bigM(av)}.` : ''}`);
+    else {
+      const pi = pricedIn(F0, cap, ke), g = pi.g;
+      big = pi.over ? '60%+' : pi.under ? '<−30%' : pctS(g, 0);
+      const gg = pi.over ? 0.6 : pi.under ? -0.3 : g;
+      if (ref !== null) [vt, vc] = gg <= ref ? ['Priced below its record', 'up'] : gg <= ref + 0.05 ? ['Priced near its record', 'amb'] : ['Priced above its record', 'down'];
+      bigc = vc;
+      lines.push(`<b>Growth priced in:</b> today's price makes sense if free cash flow grows about <b>${pi.over ? 'more than 60%' : pi.under ? 'less than −30%' : pctS(g)} a year for 10 years</b>, then 2.5% a year, for a shareholder who wants ${pct(ke, 1)} a year. ${trackTxt(rg, fg)}` +
+        (av !== null && av > 0 && (F0 > av * 1.5 || F0 < av * 0.67) ? ` <span class="warn">The last 12 months (${bigM(F0)}) were unusual against the 3-year average of ${bigM(av)}, so treat this number with care.</span>` : ''));
+      cp.push(`price assumes ${pi.over ? '60%+' : pi.under ? '< −30%' : pctS(g)} FCF growth a year for 10 years${ref !== null ? ` (track record ${pctS(ref)})` : ''}`);
+    }
+  }
+  if (rk) {
+    lines.push(`<b>The ride:</b> a typical year swings about <b>±${pct(rk.vol)}</b>${fin(rk.beta) ? `; when the market moves 10%, it tends to move about ${Math.max(0, Math.round(rk.beta * 10))}%` : ''}. Its worst drop in the last two years was <b>${pct(rk.dd)}</b>.`);
+    cp.push(`swings ±${pct(rk.vol)} a year, worst 2-year drop ${pct(rk.dd)}`);
+  }
+  if (!f) lines.push('<span class="mut">No reported financials on file for this one (funds have none).</span>');
+  MCOPY[t] = cp.join('; ');
+  const meta = [sec, p !== null ? money(p, 2) : null, cap ? 'worth ' + bigM(cap) : null].filter(Boolean).map(esc).join(' · ');
+  return `<div class="vrow"><div class="odds"><span class="big ${bigc}">${esc(big)}</span><span class="of">${big === '—' ? '' : 'growth a year priced in'}</span></div>
+    <div class="body"><div class="vt"><span class="tk">${esc(t)}</span><span class="nm">${esc(name)}</span>${vt ? `<span class="verdict ${vc}">${vt}</span>` : ''}</div>
+    ${meta ? `<p class="vs">${meta}</p>` : ''}${lines.map(x => `<p class="mline">${x}</p>`).join('')}<div>${rm}</div></div></div>`;
+}
+let mktSeq = 0;
+async function renderMkt() {
+  const my = ++mktSeq, box = $('#mkt'); $('#mkt-clear').hidden = !MKT.length;
+  if (!MKT.length) { box.innerHTML = '<p class="empty">Type a ticker above, or add the stocks from your DCFs and holdings.</p>'; return; }
+  if (!box.querySelector('.vrow')) box.innerHTML = '<p class="msg">Loading reported numbers…</p>';
+  const data = await Promise.all(MKT.map(async t => { const [f, rk] = await Promise.all([getFund(t), riskOf(t)]); return {t, f, rk}; }));
+  if (my !== mktSeq) return;
+  box.innerHTML = data.map(mktCard).join('') + `<p class="msg">Big number: the yearly cash-flow growth today's price needs for 10 years. Reported numbers refresh weekly${Q && fin(Q.rf) ? `; 10-year Treasury yield ${pct(Q.rf, 2)}` : ''}.</p><div class="btns"><button class="btn" id="mkt-copy" type="button">Copy this</button></div>`;
+}
+$('#mkt-add').addEventListener('click', () => { const v = $('#mkt-in').value; if (!v.trim()) { $('#mkt-in').focus(); return; } addMkt(v.split(/[\s,;]+/)); $('#mkt-in').value = ''; $('#mkt-in').focus(); });
+$('#mkt-in').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#mkt-add').click(); } });
+$('#mkt-from').addEventListener('click', () => { const n = addMkt([...cos.filter(c => !c.sample && c.ticker).map(c => c.ticker), ...HOLD.filter(h => h.t).map(h => h.t)]); if (!n) toast('No new stocks to add from the DCFs or holdings.'); });
+$('#mkt-clear').addEventListener('click', () => { MKT = []; saveMkt(); renderMkt(); });
+$('#mkt').addEventListener('click', e => {
+  const b = e.target.closest('[data-mrm]'); if (b) { MKT = MKT.filter(t => t !== b.dataset.mrm); saveMkt(); renderMkt(); return; }
+  if (e.target.closest('#mkt-copy')) copyText(['Market check (DCF Lab: reported numbers and today\'s price):', ...MKT.filter(t => MCOPY[t]).map(t => MCOPY[t])].join('\n'));
+});
+const TABS = ['odds', 'alloc', 'mkt'];
 function show(tab, top) {
   if (!TABS.includes(tab)) tab = 'odds';
   TABS.forEach(t => { $('#p-' + t).hidden = t !== tab; $('#t-' + t).setAttribute('aria-selected', String(t === tab)); });
@@ -807,16 +1050,16 @@ function route(top) {
 }
 window.addEventListener('hashchange', () => route(true));
 document.addEventListener('keydown', e => { if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return; const i = +e.key; if (i >= 1 && i <= TABS.length) show(TABS[i - 1], true); });
-getJSON('sectors.json').then(s => { if (s) { SECT = s; HOLD.forEach((h, i) => holdInfo(i)); allocLater(); } });
+getJSON('sectors.json').then(s => { if (s) { SECT = s; HOLD.forEach((h, i) => holdInfo(i)); allocLater(); renderMkt(); } });
 function fillTickers() { const dl = $('#tick-list'); if (!Q || !Q.names || dl.childElementCount) return; dl.innerHTML = Object.keys(Q.names).sort().map(t => `<option value="${esc(t)}">${esc((SECT[t] && SECT[t].name) || Q.names[t])}</option>`).join(''); }
-const useQuotes = q => { if (!q || !q.px || (Q && Q.at === q.at)) return; Q = q; fillTickers(); recompute(); HOLD.forEach((h, i) => holdInfo(i)); allocLater(); pxLine(); };
+const useQuotes = q => { if (!q || !q.px || (Q && Q.at === q.at)) return; Q = q; fillTickers(); recompute(); HOLD.forEach((h, i) => holdInfo(i)); allocLater(); pxLine(); renderMkt(); };
 QP.then(q => { useQuotes(q); pxLine(); });
 // 5. a page left open picks up each new price run (every 30 minutes on GitHub) while it is on screen
 setInterval(() => { if (document.visibilityState === 'visible') getJSON('data/quotes.json').then(useQuotes); }, 10 * 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Q && Date.now() - Date.parse(Q.at) > 40 * 60 * 1000) getJSON('data/quotes.json').then(useQuotes); });
 try { const saved = JSON.parse(localStorage.getItem(DKEY) || '[]'); if (Array.isArray(saved)) for (const o of saved.slice(0, 40)) { const co = fromData(o); if (co) cos.push(co); } } catch {}
 if (cos.length) $('#msg').textContent = `Your DCFs from last time are here: ${cos.map(c => c.ticker || c.name).join(', ')}. Start over clears them.`;
-renderList(); recompute(); holdHTML(); computeAlloc(); pxLine(); roPast.observe($('#past-fig')); route(false);
+renderList(); recompute(); holdHTML(); computeAlloc(); pxLine(); renderMkt(); roPast.observe($('#past-fig')); route(false);
 }
 </script>
 </body>
