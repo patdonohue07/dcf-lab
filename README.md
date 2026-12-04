@@ -1,0 +1,40 @@
+# DCF Lab
+
+A page for the industrials sleeve, built for teammates who have never done quant work. It has two tabs:
+
+- **Odds**: drop in each analyst's DCF (Excel or CSV). The page reruns it 5,000 times with its guesses nudged within the
+  analyst's own bear-to-bull range and shows how often the stock comes out worth more than today's live price.
+- **Allocation**: type what the group holds or plans to buy. Using live prices and two years of daily price moves, it shows
+  where the money is, which stocks move together, how much of the group's ups and downs each stock causes, and a steadier
+  split in which every stock carries the same share of the swings.
+
+DCF files are read only in the visitor's browser; nothing is uploaded. Holdings are saved only in the visitor's own browser.
+
+## How the prices stay fresh
+
+`.github/workflows/prices.yml` runs `scripts/fetch_prices.py` on GitHub every 30 minutes on weekdays (about 8 AM to 5:30 PM ET
+in winter, an hour later in summer). Each run fetches current prices for every ticker in `tickers.txt` from Yahoo Finance and,
+once per trading day after the close, two years of daily adjusted closes. It then republishes the site to GitHub Pages. No
+computer needs to be on. A push to `main` or **Actions → prices → Run workflow** publishes right away.
+
+## Covering another stock
+
+Add its Yahoo symbol to `tickers.txt` (class shares use a dash, as in `BRK-B`) and commit. The next run fetches it. The list starts
+with the S&P 500 (from Wikipedia, 2026-12-04) plus some defense and industrial names outside it.
+
+## Setup (once)
+
+1. Create an empty public repository named `dcf-lab` on GitHub and push this folder to it.
+2. In the repository: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+3. Open **Actions → prices** and run it once, or wait for the next scheduled run. The page then lives at
+   `https://<your-user>.github.io/dcf-lab/`.
+
+GitHub pauses scheduled workflows after 60 days without activity in a public repository; the workflow re-enables itself on
+each scheduled run. If prices ever stop updating, open **Actions → prices** and press **Enable workflow** or **Run workflow**.
+
+## Files
+
+- `index.html`: the page (plain HTML and JavaScript; the Excel reader loads from cdnjs).
+- `scripts/fetch_prices.py`: the price job (Python standard library only).
+- `tickers.txt`: the tickers the job covers. `sectors.json`: names and industries for S&P 500 members.
+- Prices come from Yahoo Finance and are for research and discussion only, not investment advice.

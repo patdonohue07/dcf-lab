@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Fetch Yahoo Finance prices for the DCF Lab site (standard library only).
+
+Every run: current prices for every ticker in tickers.txt (batches of 20), written to <out>/data/quotes.json.
+Once per trading day (after the 4:15 PM ET close, or when the cache is missing): two years of daily adjusted closes
+per ticker, kept in <cache>/<TICKER>.json and copied to <out>/data/hist/<TICKER>.json.
+
+    python3 -I scripts/fetch_prices.py --tickers tickers.txt --cache cache/hist --out site
+    python3 -I scripts/fetch_prices.py --print-close        # the trading day whose close the history should include
+"""
+import argparse
+import json
+import os
+import shutil
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+UA = {'User-Agent': 'research-client/1.0'}
+ET = ZoneInfo('America/New_York')
+BASE = 'https://query1.finance.yahoo.com'
+
+
+def get(url, tries=3):
+    for k in range(tries):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=30) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            time.sleep((6 if e.code == 429 else 1) * (k + 1))
+        except Exception:  # noqa: BLE001  (timeouts, resets: retry)
+            time.sleep(1 + k)
+    return None
+
+
+def last_close(now=None):
+    """The latest weekday whose 4:15 PM ET close has passed (holidays just repeat the previous close)."""
+    now = now or datetime.now(ET)
+    d = now.date()
+    if now.weekday() >= 5 or (now.hour, now.minute) < (16, 15):
+        d -= timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d.isoformat()
+
+
+def history(t):
+    j = get(f'{BASE}/v8/finance/chart/{t}?range=2y&interval=1d&events=div%2Csplits')
+    try:
+        r = j['chart']['result'][0]
+        ts, adj = r['timestamp'], r['indicators']['adjclose'][0]['adjclose']
+    except (TypeError, KeyError, IndexError):
+        return None
+    rows = [(datetime.fromtimestamp(x, ET).date().isoformat(), round(c, 4)) for x, c in zip(ts, adj) if c is not None and c > 0]
+    meta = r.get('meta', {})
+    return {'t': t, 'name': meta.get('longName') or meta.get('shortName') or t, 'cur': meta.get('currency'),
+            'd': [d for d, _ in rows], 'c': [c for _, c in rows]}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--tickers', default='tickers.txt')
+    ap.add_argument('--cache', default='cache/hist')
+    ap.add_argument('--out', default='site')
+    ap.add_argument('--print-close', action='store_true')
+    a = ap.parse_args()
+    if a.print_close:
+        print(last_close())
+        return
+    tickers = []
+    for ln in open(a.tickers):
+        s = ln.split('#')[0].strip().upper()
+        if s and s not in tickers:
+            tickers.append(s)
+    os.makedirs(a.cache, exist_ok=True)
+    os.makedirs(f'{a.out}/data/hist', exist_ok=True)
+    lc, stamp = last_close(), os.path.join(a.cache, '_built.txt')
+    fresh = os.path.exists(stamp) and open(stamp).read().strip() == lc
+    got = failed = 0
+    if not fresh:
+        for t in tickers:
+            h = history(t)
+            if h is None:
+                failed += 1
+                continue
+            json.dump(h, open(os.path.join(a.cache, f'{t}.json'), 'w'), separators=(',', ':'))
+            got += 1
+            time.sleep(0.15)
+        open(stamp, 'w').write(lc)
+    have = []
+    for t in tickers:
+        src = os.path.join(a.cache, f'{t}.json')
+        if os.path.exists(src):
+            shutil.copyfile(src, f'{a.out}/data/hist/{t}.json')
+            have.append(t)
+    px, tm = {}, {}
+    for i in range(0, len(tickers), 20):
+        j = get(f'{BASE}/v7/finance/spark?symbols={",".join(tickers[i:i + 20])}&range=1d&interval=1d') or {}
+        for x in (j.get('spark') or {}).get('result') or []:
+            try:
+                m = x['response'][0]['meta']
+                if m.get('regularMarketPrice'):
+                    px[x['symbol']], tm[x['symbol']] = m['regularMarketPrice'], m.get('regularMarketTime')
+            except (KeyError, IndexError, TypeError):
+                pass
+        time.sleep(0.3)
+    now = datetime.now(timezone.utc)
+    json.dump({'at': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'last_close': lc, 'px': px, 't': tm, 'hist': have},
+              open(f'{a.out}/data/quotes.json', 'w'), separators=(',', ':'))
+    print(f'dcflab {{"tickers": {len(tickers)}, "history": "{"cached" if fresh else f"fetched {got}, failed {failed}"}", '
+          f'"with_history": {len(have)}, "quotes": {len(px)}, "last_close": "{lc}"}}')
+    if len(px) < len(tickers) // 2:
+        sys.exit('too few quotes; Yahoo may be refusing requests')
+
+
+if __name__ == '__main__':
+    main()

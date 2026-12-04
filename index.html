@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Industrials DCF Lab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work, for teammates who have never done quant: one question, answered plainly
+   IDEA the C-Series Terminal's screen (black, amber labels, white figures, hairline rules) as a one-question worksheet
+   PICTURE each stock's odds as a big "8 in 10", with its value range drawn as a bar and today's price marked on it
+   COLOUR black ground, amber labels and bars, white figures, green and red only for the verdicts
+   TYPE Inter 400/500/600, tabular numbers
+   LAYOUT one column: the question, the drop box, then one row per stock, best odds first; the same on a phone */
+:root{color-scheme:dark;--bg:#000;--raise:#0b0b0b;--rule:#1d1d1d;--rule2:#2b2b2b;--amber:#ff9e1b;--amber2:#b86d10;--fg:#f1f1f1;--mut:#a3a3a3;--faint:#666;--up:#2fd47c;--down:#ff4d4d;--blue:#2f80ed;--font:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg)}
+body{color:var(--fg);font:16px/1.55 var(--font);font-feature-settings:"cv11" 1;overflow-x:clip;-webkit-font-smoothing:antialiased}
+[hidden]{display:none!important}
+b{font-weight:600}
+.wrap{max-width:860px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.bar{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--rule2)}
+.bar-in{display:flex;align-items:center;justify-content:space-between;gap:6px 18px;flex-wrap:wrap;padding-block:12px}
+.brand{font-weight:600;letter-spacing:.06em;font-size:14px;color:var(--amber);white-space:nowrap}
+.brand span{color:var(--mut);font-weight:500;letter-spacing:.04em;margin-left:6px}
+.safe{font-size:13px;color:var(--mut)}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:1px solid var(--blue);outline-offset:2px}
+h1{font-size:clamp(28px,4.4vw,40px);line-height:1.08;letter-spacing:-.02em;font-weight:600;margin:34px 0 10px;text-wrap:balance}
+.lead{margin:0 0 8px;color:var(--mut);font-size:17px;max-width:62ch}
+.step{padding-block:26px 6px;display:flex;flex-direction:column;gap:14px}
+.sh{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--rule);padding-bottom:10px;flex-wrap:wrap}
+.sh .n{font-size:13px;font-weight:600;background:var(--amber);color:#000;min-width:24px;height:24px;display:inline-grid;place-items:center;border-radius:2px}
+.sh h2{margin:0;font-size:20px;font-weight:600;letter-spacing:-.01em}
+.drop{border:1px dashed var(--rule2);background:var(--raise);padding:22px 18px;display:flex;flex-direction:column;gap:12px;align-items:flex-start}
+.drop.over{border-color:var(--amber);background:#120c03}
+.drop p{margin:0}
+.drop .big{font-size:18px;font-weight:500}
+.drop .mut{color:var(--mut);font-size:14px}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+.btn{font:inherit;font-size:14px;font-weight:500;color:var(--fg);background:transparent;border:1px solid var(--rule2);border-radius:2px;padding:9px 16px;min-height:44px;cursor:pointer}
+.btn:hover{border-color:var(--amber);color:var(--amber)}
+.btn.pri{background:var(--amber);border-color:var(--amber);color:#000;font-weight:600}
+.btn.pri:hover{background:#ffb44d;color:#000}
+.btn.ghost{border-color:transparent;color:var(--mut);padding-inline:8px}
+.msg{margin:0;color:var(--mut);font-size:14px}
+.co{border-bottom:1px solid var(--rule)}
+.co summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 14px;padding:12px 0;align-items:center}
+.co summary::-webkit-details-marker{display:none}
+.co .who{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.tk{font-weight:600;font-size:17px;letter-spacing:.02em}
+.nm{color:var(--mut);font-size:14px}
+.co .st{grid-column:1;font-size:14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.co .right{grid-row:1/span 2;grid-column:2;display:flex;align-items:center;gap:6px}
+.edit{font-size:13px;color:var(--amber);white-space:nowrap}
+.co[open] .edit{color:var(--mut)}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;background:var(--faint);flex:none}
+.dot.ok{background:var(--up)}.dot.bad{background:var(--down)}
+.x{font:inherit;font-size:13px;color:var(--mut);background:none;border:0;cursor:pointer;padding:8px 4px;min-height:40px}
+.x:hover{color:var(--down)}
+.tag{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--amber);border:1px solid var(--amber2);padding:1px 6px;border-radius:2px}
+.ed{padding:4px 0 18px;display:flex;flex-direction:column;gap:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px 14px}
+.fld{display:flex;flex-direction:column;gap:4px}
+.fld label,.yl{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--amber)}
+.in{position:relative;display:flex;align-items:center}
+.in input{font:inherit;font-size:16px;color:var(--fg);background:var(--raise);border:1px solid var(--rule2);border-radius:2px;padding:8px 34px 8px 10px;width:100%;min-height:42px;font-variant-numeric:tabular-nums}
+.in em{position:absolute;right:10px;font-style:normal;color:var(--mut);font-size:13px;pointer-events:none}
+.yr{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:8px}
+.yr span{display:block;font-size:12px;color:var(--mut);margin-bottom:2px}
+.yr .in input{padding-right:24px;font-size:15px}
+.yr .in em{right:7px}
+input.miss{border-color:var(--down);background:#160606}
+.note{margin:0;color:var(--mut);font-size:13px}
+.empty{margin:0;border:1px dashed var(--rule2);padding:18px;color:var(--mut)}
+.sum{margin:0;font-size:19px;line-height:1.35;font-weight:500;max-width:60ch}
+.vrow{padding:18px 0;border-bottom:1px solid var(--rule);display:grid;grid-template-columns:118px minmax(0,1fr);gap:4px 22px;align-items:start}
+.odds{display:flex;flex-direction:column;gap:2px}
+.odds .big{font-size:clamp(30px,5vw,40px);font-weight:600;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.odds .of{font-size:13px;color:var(--mut)}
+.body{display:flex;flex-direction:column;gap:8px}
+.vt{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.verdict{margin-left:auto;font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap}
+.up{color:var(--up)}.down{color:var(--down)}.amb{color:var(--amber)}
+.vs{margin:0;color:var(--mut);max-width:62ch}
+.vs b{color:var(--fg)}
+.track{position:relative;height:12px;background:#151515;margin-top:22px}
+.track i{font-style:normal}
+.track .rng{position:absolute;top:0;bottom:0;background:var(--amber);opacity:.55}
+.track .mid{position:absolute;top:0;bottom:0;width:3px;background:#000;margin-left:-1px}
+.track .now{position:absolute;top:-8px;bottom:-8px;width:0;border-left:2px dashed var(--fg);margin-left:-1px}
+.track .now span{position:absolute;bottom:100%;transform:translateX(-50%);margin-bottom:2px;font-size:12.5px;color:var(--fg);white-space:nowrap}
+.ends{display:flex;justify-content:space-between;font-size:12.5px;color:var(--mut);font-variant-numeric:tabular-nums}
+.how{border-top:1px solid var(--rule);margin-top:34px;padding:14px 0 48px}
+.how summary{cursor:pointer;font-weight:500;min-height:32px}
+.how ul{margin:10px 0 0;padding-left:20px;color:var(--mut);display:flex;flex-direction:column;gap:8px;max-width:70ch}
+.how li::marker{color:var(--amber)}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#111;border:1px solid var(--amber2);color:var(--fg);padding:10px 14px;font-size:14px;z-index:40}
+.tabs{display:flex;gap:2px;flex:1 1 auto;overflow-x:auto;scrollbar-width:none}
+.tab{font:inherit;font-size:14px;font-weight:500;color:var(--mut);background:none;border:0;border-bottom:2px solid transparent;padding:8px 12px 8px 8px;min-height:42px;cursor:pointer;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.tab kbd{font:inherit;font-size:11px;font-weight:600;min-width:18px;padding:0 4px;line-height:18px;text-align:center;border-radius:2px;background:#1a1a1a;color:var(--amber2)}
+.tab:hover{color:var(--fg)}
+.tab[aria-selected=true]{color:var(--fg);border-bottom-color:var(--amber)}
+.tab[aria-selected=true] kbd{background:var(--amber);color:#000}
+.money{display:inline-flex;align-items:center;border-bottom:1px dashed var(--amber);color:var(--amber)}
+.money input{font:inherit;font-weight:600;color:var(--amber);background:transparent;border:0;width:6.2ch;padding:0 0 0 2px;font-variant-numeric:tabular-nums}
+.srow{display:grid;grid-template-columns:64px minmax(0,1fr) 84px 92px;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--rule);font-variant-numeric:tabular-nums}
+.srow .sb{height:14px;background:#151515}
+.srow .sb i{display:block;height:100%;background:var(--amber)}
+.srow .d{text-align:right;font-weight:600}
+.srow .s{text-align:right;color:var(--mut);font-size:14px}
+.srow.zero{color:var(--faint)}
+.srow.zero .d{font-weight:400}
+.why{margin:4px 0 0;max-width:68ch}
+.why .mut{color:var(--mut)}
+.cmp{display:grid;grid-template-columns:minmax(120px,1.3fr) repeat(3,minmax(0,1fr));border-top:1px solid var(--rule2)}
+.cmp>div{padding:10px 10px 10px 0;border-bottom:1px solid var(--rule)}
+.cmp .h{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+.cmp .h.a{color:var(--amber)}
+.cmp .v{font-size:18px;font-weight:500;font-variant-numeric:tabular-nums}
+.cmp .k{color:var(--mut);font-size:14px}
+@media(prefers-reduced-motion:no-preference){.srow .sb i{transition:width .35s ease}}
+@media(max-width:600px){.vrow{grid-template-columns:minmax(0,1fr)}.odds{flex-direction:row;align-items:baseline;gap:8px}.safe{display:none}.co .right .x{padding-inline:2px}.srow{grid-template-columns:52px minmax(0,1fr) 74px}.srow .s{display:none}.cmp{grid-template-columns:minmax(92px,1.1fr) repeat(3,minmax(0,1fr))}.cmp .v{font-size:15px}.cmp .h{font-size:10px;letter-spacing:.05em}}
+.hrow{display:grid;grid-template-columns:110px 150px minmax(0,1fr) auto;gap:10px 14px;align-items:center;padding:8px 0;border-bottom:1px solid var(--rule)}
+.hrow .in input{padding-right:10px}
+.hrow .tkin input{text-transform:uppercase;font-weight:600;letter-spacing:.02em}
+.hrow .usd input{padding-left:22px;padding-right:10px}
+.hrow .usd em{left:10px;right:auto}
+.hrow .info{font-size:14px;color:var(--mut);min-width:0}
+.hrow .info b{color:var(--fg);font-weight:500}
+.say{margin:0;font-size:19px;line-height:1.35;font-weight:500;max-width:62ch}
+.say b{font-weight:600}
+.two{display:grid;grid-template-columns:64px minmax(0,1fr) 200px;gap:6px 12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--rule);font-variant-numeric:tabular-nums}
+.two .bars{display:flex;flex-direction:column;gap:4px}
+.two .bars i{display:block;height:9px;min-width:2px}
+.two .bars i.m{background:#5a5a5a}
+.two .bars i.s{background:var(--amber)}
+.two .num{text-align:right;font-size:14px;color:var(--mut)}
+.two .num b{color:var(--fg);font-weight:600}
+.key{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--mut)}
+.key span{display:inline-flex;align-items:center;gap:6px}
+.key i{width:12px;height:9px;display:inline-block}
+.warn{color:var(--amber)}
+@media(max-width:600px){.hrow{grid-template-columns:92px minmax(0,1fr) auto}.hrow .info{grid-column:1/-1;grid-row:2}.two{grid-template-columns:52px minmax(0,1fr) 104px}.say{font-size:17px}}
+</style>
+</head>
+<body>
+<header class="bar"><div class="wrap bar-in"><div class="brand">DCF LAB<span>Industrials sleeve</span></div>
+  <nav class="tabs" role="tablist" aria-label="Views">
+    <button class="tab" role="tab" id="t-odds" data-tab="odds" aria-selected="true"><kbd>1</kbd>Odds</button>
+    <button class="tab" role="tab" id="t-alloc" data-tab="alloc" aria-selected="false"><kbd>2</kbd>Allocation</button>
+  </nav>
+  <div class="safe">Files stay on your computer</div></div></header>
+<main class="wrap">
+<section id="p-odds" role="tabpanel" aria-labelledby="t-odds">
+  <h1>How likely is each stock worth more than today's price?</h1>
+  <p class="lead">Add each analyst's DCF. The lab reruns it 5,000 times with its guesses nudged up and down, then counts how often the stock comes out worth more than it costs today.</p>
+
+  <section class="step" aria-labelledby="h1s">
+    <div class="sh"><span class="n">1</span><h2 id="h1s">Add the DCFs</h2></div>
+    <div class="drop" id="drop">
+      <p class="big">Drop each analyst's DCF here</p>
+      <p class="mut">Excel or CSV, one file per stock. If a number can't be found, it shows up in red for you to type in.</p>
+      <div class="btns">
+        <button class="btn pri" id="pick" type="button">Choose files</button>
+        <button class="btn" id="manual" type="button">Type one in</button>
+        <button class="btn ghost" id="example" type="button">Try an example</button>
+        <button class="btn ghost" id="clear" type="button" hidden>Start over</button>
+      </div>
+      <input type="file" id="file" accept=".xlsx,.xlsm,.xls,.csv" multiple hidden>
+    </div>
+    <p class="msg" id="msg" role="status"></p>
+    <div id="list"></div>
+  </section>
+
+  <section class="step" aria-labelledby="h2s">
+    <div class="sh"><span class="n">2</span><h2 id="h2s">The odds</h2></div>
+    <div id="vals"></div>
+  </section>
+
+  <details class="how">
+    <summary>How this works</summary>
+    <ul>
+      <li>A DCF gives one number, but its growth rate, discount rate (WACC) and long-term growth are all guesses.</li>
+      <li>The lab reruns each DCF 5,000 times, moving those guesses up and down within the analyst's own bear-to-bull range, and counts how often the answer beats today's price.</li>
+      <li>High odds mean the stock still looks cheap even if the guesses are a bit off. Low odds mean even the hopeful guesses don't justify today's price.</li>
+      <li>It only knows what's in the DCF. Nothing you add is uploaded or saved.</li>
+    </ul>
+  </details>
+</section>
+
+<section id="p-alloc" role="tabpanel" aria-labelledby="t-alloc" hidden>
+  <h1>Is the money spread out, or stacked on one bet?</h1>
+  <p class="lead">Type what the group holds or plans to buy. The lab uses live prices and two years of daily price moves to show where the money and the risk really sit.</p>
+  <section class="step" aria-labelledby="a1s">
+    <div class="sh"><span class="n">1</span><h2 id="a1s">The holdings</h2></div>
+    <div id="hold"></div>
+    <div class="btns">
+      <button class="btn" id="addrow" type="button">Add a stock</button>
+      <button class="btn ghost" id="fromdcf" type="button">Add the DCF stocks</button>
+      <button class="btn ghost" id="clearhold" type="button" hidden>Clear</button>
+    </div>
+    <p class="msg" id="pxline"></p>
+  </section>
+  <section class="step" aria-labelledby="a2s">
+    <div class="sh"><span class="n">2</span><h2 id="a2s">Where the money is</h2></div>
+    <div id="where"></div>
+  </section>
+  <section class="step" aria-labelledby="a3s">
+    <div class="sh"><span class="n">3</span><h2 id="a3s">Where the swings come from</h2></div>
+    <div id="swings"></div>
+  </section>
+  <section class="step" aria-labelledby="a4s">
+    <div class="sh"><span class="n">4</span><h2 id="a4s">A steadier split</h2></div>
+    <div id="steady"></div>
+  </section>
+  <details class="how">
+    <summary>How this works</summary>
+    <ul>
+      <li>Prices come from Yahoo Finance. A GitHub job refreshes them about every 30 minutes on trading days, so nobody's computer needs to be on.</li>
+      <li>Swings use the last two years of daily price moves. Two stocks "move together" when they tend to rise and fall on the same days.</li>
+      <li>Share of the swings is how much each stock adds to the ups and downs of the whole group, counting how it moves with the others. A stock can be a small share of the money and a big share of the swings.</li>
+      <li>The steadier split gives every stock the same share of the swings (risk parity, from portfolio theory). It says nothing about which stocks are cheap: that is the Odds tab. Holdings are saved only in your own browser.</li>
+    </ul>
+  </details>
+</section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+{
+'use strict';
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const fin = x => typeof x === 'number' && isFinite(x);
+const avg = a => a.reduce((s, x) => s + x, 0) / a.length;
+const money = (x, d = 0) => fin(x) ? (x < 0 ? '−$' : '$') + Math.abs(x).toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d}) : '—';
+function toNum(v) {
+  if (typeof v === 'number') return isFinite(v) ? v : null;
+  if (typeof v !== 'string') return null;
+  let s = v.trim(); if (!s) return null;
+  const neg = /^\(.*\)$/.test(s) || /^[−–]/.test(s); s = s.replace(/[()$,\s−–]/g, '');
+  const p = s.endsWith('%'); if (p) s = s.slice(0, -1);
+  if (!/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(s)) return null;
+  let x = parseFloat(s); if (neg) x = -Math.abs(x); return p ? x / 100 : x;
+}
+const rate = v => fin(v) && Math.abs(v) > 1.5 ? v / 100 : v;
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function normals(seed, n) { const u = rng(seed), o = new Float64Array(n); for (let i = 0; i < n; i += 2) { const r = Math.sqrt(-2 * Math.log(Math.max(u(), 1e-12))), t = 2 * Math.PI * u(); o[i] = r * Math.cos(t); if (i + 1 < n) o[i + 1] = r * Math.sin(t); } return o; }
+function hash(s) { let h = 2166136261; for (const ch of String(s)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+let toastT;
+function toast(m) { let t = $('.toast'); if (!t) { t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); document.body.append(t); } t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 2600); }
+
+const SIMS = 5000;
+const cos = []; let RES = [], seq = 0;
+
+// ---------- reading a DCF workbook
+const SCEN = {bear: /^(bear|downside|low|pessimistic)( case)?$/i, base: /^(base|mid|central|expected)( case)?$/i, bull: /^(bull|upside|high|optimistic)( case)?$/i};
+const R = {
+  title: /^(.*?)\s*\(([A-Z][A-Z.]{0,5})\)/,
+  price: [/(spot|share|current|stock|last|closing|market) price|^price\b/, /target|implied|value|consensus|morningstar|exercise|strike|52|high|low|avg|average|offer|deal|vs\b/],
+  shares: [/diluted shares|shares outstanding|share count|^shares\b|number of shares|weighted average shares|^diluted s/, /price|value|repurchas|buyback|issued|per share|%/],
+  nd: [/net debt/, /ebitda|\/|ratio|multiple|^less|^plus|%|change|\bx\b/],
+  debt: [/total debt|^debt\b|long[- ]term debt|gross debt|total borrowings/, /net|cost|weight|ratio|\/|interest|%|^less|issu|matur/],
+  cash: [/^cash( and (cash )?equivalents| & equivalents)?\b|^plus:? cash|cash and short[- ]term/, /flow|cost|tax|interest|conversion|margin|ratio|burn/],
+  pref: [/preferred/, /cost|coupon|dividend|weight|yield|\bx\b|%/],
+  mino: [/minority|non-?controlling/, /cost|weight|%/],
+  fcf: [/free cash flow|\bu?fcff?\b/, /growth|\bpv\b|pv of|present value|discount|sum of|yield|margin|conversion|\/|multiple|per share|terminal|%|less:|plus:|cumulative|projected/],
+  grow: [/growth/, /terminal|perpetu|long[- ]term|ebitda|revenue|sales|eps|dividend|earnings|capex|margin|\bgdp\b|inflation|beta|needed|implied|justify|required|reverse|goal|break-?even|cagr|historical/],
+  wacc: [/\bwacc\b|weighted average cost of capital|^discount rate/, /\\|\/|terminal|growth|sensitiv|range|×|\bx\b|contribution|±/],
+  tg: [/terminal growth|perpetu(al|ity) growth|long[- ]term growth|terminal (g|rate)\b/, /\\|wacc|sensitiv|→|->|exit|multiple|value|ev\//],
+  mv: [/(implied|intrinsic|fair|dcf|equity) value per share|^value per share|intrinsic value|fair value|implied share price|price target|target price|^dcf value/, /consensus|morningstar|street|analyst|exit|multiple|sensitiv|spot|current|comps|peer/]
+};
+function scan(sheets) {
+  const out = [];
+  for (const sh of sheets) {
+    let scen = null;
+    sh.rows.forEach((row, r) => {
+      const cells = (row || []).map((v, c) => ({c, v})).filter(x => x.v !== null && x.v !== undefined && String(x.v).trim() !== '');
+      if (!cells.length) { scen = null; return; }
+      const strs = cells.filter(x => typeof x.v === 'string' && toNum(x.v) === null), sc = {};
+      for (const x of strs) for (const k in SCEN) if (SCEN[k].test(String(x.v).trim())) sc[k] = x.c;
+      const hdr = sc.base !== undefined && Object.keys(sc).length >= 2; if (hdr) scen = sc;
+      const lc = strs.length ? strs[0].c : -1, label = strs.length ? String(strs[0].v).trim() : '';
+      const nums = cells.filter(x => x.c > lc && toNum(x.v) !== null).map(x => ({c: x.c, v: toNum(x.v)}));
+      out.push({sheet: sh.name, r, label, low: label.toLowerCase().replace(/\s+/g, ' '), nums, hdr, scen: hdr ? null : scen});
+    });
+  }
+  return out;
+}
+function pick(row) { if (!row.nums.length) return null; if (row.scen && row.scen.base !== undefined) { const b = row.nums.find(x => x.c === row.scen.base); if (b) return b.v; } return row.nums[0].v; }
+function pickScen(row, k) { if (!row || !row.scen || row.scen[k] === undefined) return null; const x = row.nums.find(n => n.c === row.scen[k]); return x ? x.v : null; }
+function find(rows, [re, not], test) { for (const row of rows) { if (row.hdr || !re.test(row.low) || (not && not.test(row.low))) continue; const v = pick(row); if (v === null || (test && !test(v))) continue; return {row, v}; } return null; }
+function blank() { return {id: 'c' + (++seq), ticker: '', name: '', file: '', price: null, shares: null, netDebt: null, mode: 'growth', fcf0: null, growth: [null, null, null, null, null], gLabels: [], series: [], periods: [], wacc: null, tg: null, gSd: null, tgSd: null, modelValue: null, sample: false}; }
+function extract(sheets, file) {
+  const rows = scan(sheets), co = blank(); co.file = file;
+  for (const row of rows.slice(0, 15)) { const m = R.title.exec(row.label); if (m) { co.name = m[1].replace(/[—–-]\s*$/, '').trim(); co.ticker = m[2]; break; } }
+  if (!co.ticker) { const m = /^([A-Z]{1,5})(?=[_\s.-])/.exec(file); if (m) co.ticker = m[1]; }
+  if (!co.name) co.name = file.replace(/\.(xlsx|xlsm|xls|csv)$/i, '').replace(/[_-]+/g, ' ');
+  const set = (k, v) => { if (fin(v)) co[k] = v; };
+  let f = find(rows, R.price, v => v > 0); if (f) set('price', f.v);
+  f = find(rows, R.shares, v => v > 0); if (f) set('shares', f.v > 1e5 ? f.v / 1e6 : f.v);
+  f = find(rows, R.nd); if (f) set('netDebt', f.v);
+  if (!fin(co.netDebt)) {
+    const less = find(rows, [/^less:? net debt/, null]); if (less) set('netDebt', Math.abs(less.v));
+    else { const d = find(rows, R.debt); if (d) { const c = find(rows, R.cash), p = find(rows, R.pref), m = find(rows, R.mino); set('netDebt', Math.abs(d.v) + (p ? Math.abs(p.v) : 0) + (m ? Math.abs(m.v) : 0) - (c ? Math.abs(c.v) : 0)); } }
+  }
+  const ser = rows.find(r => !r.hdr && R.fcf[0].test(r.low) && !R.fcf[1].test(r.low) && r.nums.length >= 3);
+  if (ser) {
+    const per = rows.find(r => r.sheet === ser.sheet && /discount period|discounting period|^periods?\b|discount year|years? discounted/.test(r.low) && r.nums.length >= 2);
+    let pts = ser.nums.map((x, i) => ({f: x.v, p: i + 1}));
+    if (per) { const pm = new Map(per.nums.map(x => [x.c, x.v])); pts = ser.nums.filter(x => pm.has(x.c) && pm.get(x.c) > 0).map(x => ({f: x.v, p: pm.get(x.c)})); }
+    if (pts.length) { co.mode = 'series'; co.series = pts.map(x => x.f); co.periods = pts.map(x => x.p); co.gLabels = pts.map(x => 'Year ' + x.p); }
+  }
+  if (co.mode !== 'series') {
+    f = find(rows, R.fcf, v => v !== 0); if (f) set('fcf0', f.v);
+    let gr = rows.filter(r => !r.hdr && R.grow[0].test(r.low) && !R.grow[1].test(r.low) && pick(r) !== null && Math.abs(rate(pick(r))) < 0.8);
+    const run = []; for (const r of gr) { const pv = run[run.length - 1]; if (pv && (r.sheet !== pv.sheet || r.r - pv.r > 2)) break; run.push(r); } gr = run;
+    if (gr.length) {
+      co.growth = gr.map(r => rate(pick(r))); co.gLabels = gr.map((r, i) => (r.label.match(/20\d\d/) || ['Year ' + (i + 1)])[0]);
+      const be = gr.map(r => pickScen(r, 'bear')), bu = gr.map(r => pickScen(r, 'bull'));
+      if (be.every(fin) && bu.every(fin)) co.gSd = Math.max(0.005, (avg(bu.map(rate)) - avg(be.map(rate))) / 2.563);
+    }
+  }
+  const g = (pair, lo, hi) => { const r = find(rows, pair, v => rate(v) > lo && rate(v) < hi); return r ? rate(r.v) : null; };
+  f = find(rows, R.wacc, v => rate(v) > 0.02 && rate(v) < 0.3); if (f) set('wacc', rate(f.v));
+  if (!fin(co.wacc)) {
+    const rf = g([/risk[- ]?free/, /premium/], 0, 0.15);
+    const beta = find(rows, [/beta/, /unlever|asset|debt beta|contracted|utility|merchant/], v => v > 0.1 && v < 4);
+    const erp = g([/equity risk premium|\berp\b|market risk premium|market premium/, null], 0.01, 0.15);
+    let coe = g([/cost of equity/, /weight|\bx\b|×/], 0.02, 0.4); if (!fin(coe) && fin(rf) && beta && fin(erp)) coe = rf + beta.v * erp;
+    let kd = g([/after[- ]tax cost of debt/, /weight|\bx\b|×/], 0, 0.3); const kp = g([/cost of debt/, /after|post|weight|\bx\b|×/], 0, 0.3), tax = g([/tax rate/, /cash tax/], 0, 0.6);
+    if (!fin(kd) && fin(kp)) kd = kp * (1 - (fin(tax) ? tax : 0.21));
+    let we = g([/equity weight|weight of equity|% equity|equity \/ (total )?cap/, null], 0, 1.0001), wd = g([/debt weight|weight of debt|% debt|debt \/ (total )?cap/, null], 0, 1.0001);
+    if (fin(we) && !fin(wd)) wd = 1 - we; if (fin(wd) && !fin(we)) we = 1 - wd;
+    if (!fin(we) && fin(co.price) && fin(co.shares) && fin(co.netDebt)) { const E = co.price * co.shares, D = Math.max(co.netDebt, 0); we = E / (E + D); wd = 1 - we; }
+    if (fin(coe) && fin(we) && (fin(kd) || !(wd > 0.01))) set('wacc', we * coe + (fin(kd) && fin(wd) ? wd * kd : 0));
+  }
+  f = find(rows, R.tg, v => rate(v) > -0.03 && rate(v) < 0.08);
+  if (f) { set('tg', rate(f.v)); const b = pickScen(f.row, 'bear'), u = pickScen(f.row, 'bull'); if (fin(b) && fin(u)) co.tgSd = Math.max(0.001, (rate(u) - rate(b)) / 2.563); }
+  f = find(rows, R.mv, v => v > 0); if (f) co.modelValue = f.v;
+  return co;
+}
+async function readFile(file) {
+  if (!window.XLSX) throw new Error('the spreadsheet reader did not load; check the connection and reload');
+  const wb = XLSX.read(await file.arrayBuffer(), {type: 'array'});
+  return extract(wb.SheetNames.map(name => ({name, rows: XLSX.utils.sheet_to_json(wb.Sheets[name], {header: 1, raw: true, defval: null, blankrows: true})})), file.name);
+}
+
+// ---------- live prices: data/quotes.json and data/hist/<T>.json, refreshed on GitHub by scripts/fetch_prices.py
+let Q = null, SECT = {}; const HIST = {};
+const live = t => (Q && Q.px && fin(Q.px[t])) ? Q.px[t] : null;
+async function getJSON(url) { try { const r = await fetch(url, {cache: 'no-cache'}); return r.ok ? await r.json() : null; } catch { return null; } }
+function hist(t) { if (!(t in HIST)) HIST[t] = getJSON('data/hist/' + encodeURIComponent(t) + '.json').then(h => h && Array.isArray(h.d) ? h : null); return HIST[t]; }
+const etTime = iso => { try { return new Date(iso).toLocaleString('en-US', {timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) + ' ET'; } catch { return iso; } };
+
+// ---------- the DCF and the 5,000 runs
+function flows(co, shift) {
+  if (co.mode === 'series') return co.series.map((f, i) => ({p: co.periods[i], f: f * Math.pow(1 + shift, co.periods[i])}));
+  let f = co.fcf0; return co.growth.filter(fin).map((g, i) => { f *= 1 + g + shift; return {p: i + 1, f}; });
+}
+function dcf(co, w, tg, shift = 0) {
+  const fl = flows(co, shift); if (!fl.length || !(w > tg)) return NaN;
+  let pv = 0; for (const x of fl) pv += x.f / Math.pow(1 + w, x.p);
+  const L = fl[fl.length - 1]; pv += L.f * (1 + tg) / (w - tg) / Math.pow(1 + w, L.p);
+  return (pv - co.netDebt) / co.shares;
+}
+function missing(co) {
+  const m = []; if (!(co.price > 0)) m.push('price'); if (!(co.shares > 0)) m.push('shares'); if (!fin(co.netDebt)) m.push('netDebt');
+  if (!fin(co.wacc)) m.push('wacc'); if (!fin(co.tg)) m.push('tg');
+  if (co.mode === 'series') co.series.forEach((v, i) => { if (!fin(v)) m.push('s' + i); });
+  else { if (!fin(co.fcf0)) m.push('fcf0'); if (!co.growth.some(fin)) m.push('g0'); }
+  return m;
+}
+const ready = co => !missing(co).length && co.wacc > co.tg + 0.005;
+// Each run moves three guesses: the whole growth path (by the analyst's bear-to-bull spread, or 3 points), WACC (0.75 points)
+// and long-term growth (that spread, or 0.5 points). Part of each move is shared across stocks: rates and the sector move together.
+// "Today's price" is the live price when the price job covers the ticker, else the price in the DCF file.
+function runs(co) {
+  const N = SIMS, zr = normals(911, N), zs = normals(912, N), z = normals(hash((co.ticker || co.id) + co.file), 3 * N), gs = co.gSd ?? 0.03, ts = co.tgSd ?? 0.005;
+  const lp = live(co.ticker), price = lp ?? co.price, V = new Float64Array(N); let up = 0;
+  for (let s = 0; s < N; s++) {
+    const eg = gs * (Math.sqrt(0.4) * zs[s] + Math.sqrt(0.6) * z[3 * s]);
+    const w = Math.max(0.03, co.wacc + 0.0075 * (Math.sqrt(0.6) * zr[s] + Math.sqrt(0.4) * z[3 * s + 1]));
+    const tg = Math.min(Math.max(co.tg + ts * z[3 * s + 2], -0.02), w - 0.015);
+    V[s] = dcf(co, w, tg, eg); if (V[s] > price) up++;
+  }
+  V.sort(); const q = p => V[Math.min(N - 1, Math.floor(p * N))];
+  return {co, price, isLive: lp !== null, p10: q(0.1), p90: q(0.9), up: up / N, base: dcf(co, co.wacc, co.tg)};
+}
+function recompute() { RES = cos.filter(ready).map(runs).sort((a, b) => b.up - a.up); renderOdds(); }
+let tm; const later = () => { clearTimeout(tm); tm = setTimeout(recompute, 220); };
+
+// ---------- Odds tab
+const tk = co => co.ticker || co.name.split(' ')[0] || 'Stock';
+const FIELDS = [['price', 'Share price in the DCF', '$'], ['shares', 'Shares', 'M'], ['netDebt', 'Net debt', '$M'], ['wacc', 'Discount rate (WACC)', '%'], ['tg', 'Long-term growth', '%']];
+const isRate = k => k === 'wacc' || k === 'tg' || /^g\d/.test(k);
+const shown = (v, k) => fin(v) ? String(+(isRate(k) ? v * 100 : v).toFixed(2)) : '';
+const inp = (co, k, lab, unit, v) => `<div class="fld"><label for="f-${co.id}-${k}">${esc(lab)}</label><div class="in"><input id="f-${co.id}-${k}" data-co="${co.id}" data-k="${k}" inputmode="decimal" value="${esc(shown(v, k))}"><em>${unit}</em></div></div>`;
+function rowHTML(co) {
+  const yrs = co.mode === 'series'
+    ? `<div><div class="yl">Free cash flow each year ($M)</div><div class="yr">${co.series.map((v, i) => `<div><span>${esc(co.gLabels[i])}</span><div class="in"><input id="f-${co.id}-s${i}" aria-label="Free cash flow ${esc(co.gLabels[i])}" data-co="${co.id}" data-k="s${i}" inputmode="decimal" value="${esc(shown(v, 's'))}"></div></div>`).join('')}</div></div>`
+    : `<div class="grid">${inp(co, 'fcf0', 'Free cash flow this year', '$M', co.fcf0)}</div><div><div class="yl">Cash flow growth each year</div><div class="yr">${co.growth.map((v, i) => `<div><span>${esc(co.gLabels[i] || 'Year ' + (i + 1))}</span><div class="in"><input id="f-${co.id}-g${i}" aria-label="Growth ${esc(co.gLabels[i] || 'year ' + (i + 1))}" data-co="${co.id}" data-k="g${i}" inputmode="decimal" value="${esc(shown(v, 'g' + i))}"><em>%</em></div></div>`).join('')}</div></div>`;
+  return `<details class="co" id="co-${co.id}"${missing(co).length ? ' open' : ''}>
+    <summary><div class="who"><span class="tk">${esc(tk(co))}</span><span class="nm">${esc(co.name)}</span>${co.sample ? '<span class="tag">Example</span>' : ''}</div>
+      <div class="st" id="st-${co.id}"></div>
+      <div class="right"><span class="edit">Check numbers</span><button class="x" type="button" data-rm="${co.id}" aria-label="Remove ${esc(tk(co))}">Remove</button></div></summary>
+    <div class="ed"><div class="grid"><div class="fld"><label for="f-${co.id}-ticker">Ticker</label><div class="in"><input id="f-${co.id}-ticker" data-co="${co.id}" data-k="ticker" value="${esc(co.ticker)}"></div></div>${FIELDS.map(([k, l, u]) => inp(co, k, l, u, co[k])).join('')}</div>${yrs}
+      <p class="note">Dollar amounts in millions. Growth and rates in percent.</p></div>
+  </details>`;
+}
+function rowMeta(co) {
+  const st = $('#st-' + co.id); if (!st) return; const m = missing(co);
+  $('#co-' + co.id).querySelectorAll('input[data-k]').forEach(el => el.classList.toggle('miss', m.includes(el.dataset.k)));
+  if (m.length) { st.innerHTML = `<span class="dot bad"></span><span>${m.length} number${m.length > 1 ? 's' : ''} missing: type ${m.length > 1 ? 'them' : 'it'} in the red box${m.length > 1 ? 'es' : ''}</span>`; return; }
+  if (!(co.wacc > co.tg + 0.005)) { st.innerHTML = '<span class="dot bad"></span><span>The discount rate has to be above long-term growth</span>'; return; }
+  const v = dcf(co, co.wacc, co.tg), chk = fin(co.modelValue) ? (Math.abs(v / co.modelValue - 1) < 0.02 ? ', same as the model' : `; the model says ${money(co.modelValue, 2)}, so check the numbers`) : '';
+  st.innerHTML = `<span class="dot ok"></span><span>DCF value <b>${money(v, 2)}</b> a share${esc(chk)}</span>`;
+}
+function renderList() { $('#list').innerHTML = cos.map(rowHTML).join(''); cos.forEach(rowMeta); $('#clear').hidden = !cos.length; }
+const verdict = up => up >= 0.65 ? ['Looks cheap', 'up'] : up >= 0.35 ? ['About fair', 'amb'] : ['Looks expensive', 'down'];
+const tens = up => { const n = Math.round(up * 10); return n === 0 && up > 0 ? 'Under 1' : n === 10 && up < 1 ? 'Over 9' : String(n); };
+function renderOdds() {
+  cos.forEach(rowMeta);
+  const box = $('#vals');
+  if (!RES.length) { box.innerHTML = `<p class="empty">${cos.length ? 'Fill in the red boxes above and the odds show up here.' : 'Add a DCF and its odds show up here.'}</p>`; return; }
+  const hi = RES[0], lo = RES[RES.length - 1];
+  const sum = RES.length > 1 ? `<p class="sum">Best odds: <b>${esc(tk(hi.co))}</b>, ${tens(hi.up).toLowerCase()} in 10. Worst: <b>${esc(tk(lo.co))}</b>, ${tens(lo.up).toLowerCase()} in 10.</p>` : '';
+  box.innerHTML = sum + RES.map(s => {
+    const c = s.co, [vt, vc] = verdict(s.up), lo2 = Math.min(s.p10, s.price, s.base), hi2 = Math.max(s.p90, s.price, s.base), pad = (hi2 - lo2) * 0.08 || hi2 * 0.05, a = lo2 - pad, b = hi2 + pad;
+    const X = x => (x - a) / (b - a) * 100, xp = X(s.price), note = s.isLive ? (Math.abs(s.price / c.price - 1) > 0.005 ? ` <span class="mut">(live; the DCF file used ${money(c.price, 2)})</span>` : ' <span class="mut">(live)</span>') : ' <span class="mut">(from the DCF file)</span>';
+    return `<div class="vrow"><div class="odds"><span class="big ${vc}">${tens(s.up)}</span><span class="of">out of 10 runs</span></div>
+      <div class="body"><div class="vt"><span class="tk">${esc(tk(c))}</span><span class="nm">${esc(c.name)}</span><span class="verdict ${vc}">${vt}</span></div>
+      <p class="vs">In <b>${tens(s.up).toLowerCase()} out of 10</b> runs it came out worth more than today's price of <b>${money(s.price, 2)}</b>${note}. The DCF itself says <b>${money(s.base, 2)}</b>; most runs land between ${money(s.p10)} and ${money(s.p90)}.</p>
+      <div class="track" aria-label="Most runs between ${money(s.p10)} and ${money(s.p90)}; today ${money(s.price, 2)}"><i class="rng" style="left:${X(s.p10).toFixed(2)}%;width:${(X(s.p90) - X(s.p10)).toFixed(2)}%"></i><i class="mid" style="left:${X(s.base).toFixed(2)}%"></i><i class="now" style="left:${xp.toFixed(2)}%"><span style="${xp > 88 ? 'transform:translateX(-100%)' : xp < 12 ? 'transform:none' : ''}">today ${money(s.price)}</span></i></div>
+      <div class="ends"><span>Low ${money(s.p10)}</span><span>High ${money(s.p90)}</span></div></div></div>`;
+  }).join('') + `<p class="msg">Amber bar: where most runs land. Black line: the DCF's own answer. Dashed line: today's price.</p><div class="btns"><button class="btn" id="copy" type="button">Copy the results</button></div>`;
+}
+
+// ---------- Allocation tab: holdings, live prices, two years of daily moves
+let HOLD = [];
+try { HOLD = (JSON.parse(localStorage.getItem('dcflab-hold') || '[]') || []).filter(h => h && typeof h.t === 'string').map(h => ({t: h.t, usd: fin(h.usd) ? h.usd : null})); } catch { HOLD = []; }
+const saveHold = () => { try { localStorage.setItem('dcflab-hold', JSON.stringify(HOLD.map(h => ({t: h.t, usd: h.usd})))); } catch {} };
+const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
+const mv = (C, w) => C.map(r => dot(r, w));
+const pct = (x, d = 0) => fin(x) ? (x < 0 ? '−' : '') + Math.abs(x * 100).toFixed(d) + '%' : '—';
+const nameOf = t => (SECT[t] && SECT[t].name) || t;
+function holdHTML() {
+  if (!HOLD.length) HOLD.push({t: '', usd: null});
+  $('#hold').innerHTML = HOLD.map((h, i) => `<div class="hrow">
+    <div class="in tkin"><input id="h-t-${i}" data-h="${i}" data-f="t" value="${esc(h.t)}" placeholder="Ticker" aria-label="Ticker ${i + 1}" autocomplete="off" spellcheck="false"></div>
+    <div class="in usd"><input id="h-d-${i}" data-h="${i}" data-f="usd" inputmode="decimal" value="${fin(h.usd) ? esc(h.usd.toLocaleString('en-US')) : ''}" placeholder="0" aria-label="Dollars in ${esc(h.t || 'stock ' + (i + 1))}"><em>$</em></div>
+    <div class="info" id="h-i-${i}"></div>
+    <button class="x" type="button" data-hrm="${i}" aria-label="Remove row ${i + 1}">Remove</button></div>`).join('');
+  $('#clearhold').hidden = !HOLD.some(h => h.t);
+  HOLD.forEach((h, i) => holdInfo(i));
+}
+async function holdInfo(i) {
+  const el = $('#h-i-' + i), h = HOLD[i]; if (!el || !h) return;
+  if (!h.t) { el.textContent = ''; return; }
+  const p = live(h.t), s = SECT[h.t], hh = await hist(h.t);
+  if (HOLD[i] !== h) return;
+  if (p === null && !hh) { el.innerHTML = `<span class="warn">No price data for ${esc(h.t)}.</span> Check the ticker, or add it to tickers.txt in the repo.`; return; }
+  el.innerHTML = `<b>${esc(s ? s.name : (hh && hh.name) || h.t)}</b>${p !== null ? ` · ${money(p, 2)}` : ''}${fin(h.usd) && p ? ` · ${Math.floor(h.usd / p).toLocaleString('en-US')} shares` : ''}${s ? ` · ${esc(s.sub)}` : ''}`;
+}
+function erc(C) {
+  const n = C.length; let w = C.map((r, i) => 1 / Math.sqrt(r[i])), s = w.reduce((a, b) => a + b, 0); w = w.map(x => x / s);
+  for (let it = 0; it < 800; it++) {
+    const Cw = mv(C, w), tot = dot(w, Cw), rc = w.map((x, i) => x * Cw[i] / tot);
+    if (Math.max(...rc.map(r => Math.abs(r - 1 / n))) < 1e-7) break;
+    w = w.map((x, i) => x * Math.sqrt((1 / n) / Math.max(rc[i], 1e-12))); s = w.reduce((a, b) => a + b, 0); w = w.map(x => x / s);
+  }
+  return w;
+}
+let calcSeq = 0;
+async function computeAlloc() {
+  const my = ++calcSeq, rows = HOLD.filter(h => h.t && h.usd > 0), where = $('#where'), sw = $('#swings'), st = $('#steady');
+  if (!rows.length) { const e = '<p class="empty">Type at least one stock and how many dollars are in it.</p>'; where.innerHTML = e; sw.innerHTML = ''; st.innerHTML = ''; return; }
+  const total = rows.reduce((a, h) => a + h.usd, 0), mx = Math.max(...rows.map(h => h.usd));
+  const order = rows.slice().sort((a, b) => b.usd - a.usd);
+  const big = order.filter(h => h.usd / total > 0.4), subs = {};
+  for (const h of rows) { const k = SECT[h.t] ? SECT[h.t].sub : null; if (k) subs[k] = (subs[k] || 0) + h.usd; }
+  const topSub = Object.entries(subs).sort((a, b) => b[1] - a[1])[0];
+  let say = `<b>${money(total)}</b> across ${rows.length} stock${rows.length > 1 ? 's' : ''}.`;
+  if (big.length) say += ` <span class="warn"><b>${esc(big[0].t)}</b> is ${pct(big[0].usd / total)} of the money, more than the usual 40% limit for one stock.</span>`;
+  if (topSub && rows.length > 1 && topSub[1] / total >= 0.6) say += ` ${pct(topSub[1] / total)} is in one industry: ${esc(topSub[0])}.`;
+  where.innerHTML = `<p class="say">${say}</p>` + order.map(h => {
+    const p = live(h.t); return `<div class="srow"><span class="tk" style="font-size:15px">${esc(h.t)}</span><div class="sb"><i style="width:${(h.usd / mx * 100).toFixed(1)}%"></i></div><span class="d">${pct(h.usd / total)}</span><span class="s">${money(h.usd)}${p ? ' · ' + Math.floor(h.usd / p).toLocaleString('en-US') + ' sh' : ''}</span></div>`; }).join('');
+  sw.innerHTML = '<p class="msg">Loading two years of daily prices…</p>'; st.innerHTML = '';
+  const H = await Promise.all(rows.map(h => hist(h.t))); if (my !== calcSeq) return;
+  const ok = rows.map((h, i) => ({h, d: H[i]})).filter(x => x.d && x.d.d.length > 60), gone = rows.filter((h, i) => !H[i]).map(h => h.t);
+  if (ok.length < 2) { sw.innerHTML = `<p class="empty">${gone.length ? `No price history for ${esc(gone.join(', '))}. ` : ''}Add at least two stocks that have price data to see how they move together.</p>`; st.innerHTML = ''; return; }
+  const maps = ok.map(x => new Map(x.d.d.map((d, i) => [d, x.d.c[i]]))), dates = ok[0].d.d.filter(d => maps.every(m => m.has(d)));
+  if (dates.length < 120) { sw.innerHTML = '<p class="empty">These stocks share fewer than 120 trading days of history, too few to compare.</p>'; st.innerHTML = ''; return; }
+  const R = maps.map(m => dates.slice(1).map((d, i) => Math.log(m.get(d) / m.get(dates[i])))), n = R.length, T = R[0].length;
+  const mean = R.map(r => r.reduce((a, b) => a + b, 0) / T);
+  const C = R.map((a, i) => R.map((b, j) => { let s = 0; for (let k = 0; k < T; k++) s += (a[k] - mean[i]) * (b[k] - mean[j]); return s / (T - 1) * 252; }));
+  const vol = C.map((r, i) => Math.sqrt(r[i])), corr = C.map((r, i) => r.map((x, j) => x / (vol[i] * vol[j])));
+  const usd = ok.reduce((a, x) => a + x.h.usd, 0), w = ok.map(x => x.h.usd / usd), Cw = mv(C, w), pv = dot(w, Cw), rc = w.map((x, i) => x * Cw[i] / pv);
+  const tick = ok.map(x => x.h.t), worst = rc.map((r, i) => ({i, gap: r - w[i]})).sort((a, b) => b.gap - a.gap)[0];
+  const pairs = []; for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) pairs.push({i, j, c: corr[i][j]}); pairs.sort((a, b) => b.c - a.c);
+  const close = pairs.filter(p => p.c >= 0.4).slice(0, 3);    // single stocks' daily moves rarely correlate above 0.7
+  const word = c => c >= 0.6 ? 'move closely together' : c >= 0.4 ? 'often move together' : c >= 0.2 ? 'are loosely linked' : 'move mostly on their own';
+  let lead = `The whole group typically swings about <b>±${pct(Math.sqrt(pv))}</b> in a year.`;
+  if (worst.gap > 0.04) lead += ` <b>${esc(tick[worst.i])}</b> is ${pct(w[worst.i])} of the money but causes <b>${pct(rc[worst.i])}</b> of the swings.`;
+  const top = pairs[0];
+  const pairTxt = close.length ? close.map(p => `<b>${esc(tick[p.i])}</b> and <b>${esc(tick[p.j])}</b> ${word(p.c)} (${p.c.toFixed(2)})`).join('; ') + '. Owning both of a pair like that is partly the same bet.'
+    : `The closest pair, <b>${esc(tick[top.i])}</b> and <b>${esc(tick[top.j])}</b>, ${word(top.c)} (${top.c.toFixed(2)}), so the money is well spread.`;
+  sw.innerHTML = `<p class="say">${lead}</p><p class="vs">${pairTxt}</p><div class="key"><span><i style="background:#5a5a5a"></i>Share of the money</span><span><i style="background:var(--amber)"></i>Share of the swings</span></div>` +
+    rc.map((r, i) => ({i, r})).sort((a, b) => b.r - a.r).map(({i, r}) => `<div class="two"><span class="tk" style="font-size:15px">${esc(tick[i])}</span><div class="bars"><i class="m" style="width:${(w[i] * 100).toFixed(1)}%"></i><i class="s" style="width:${(Math.max(r, 0) * 100).toFixed(1)}%"></i></div><span class="num">${pct(w[i])} money · <b>${pct(r)}</b> swings</span></div>`).join('') +
+    `<p class="msg">From ${T.toLocaleString('en-US')} trading days, ${esc(dates[1])} to ${esc(dates[dates.length - 1])}.${gone.length ? ` Not included (no price history): ${esc(gone.join(', '))}.` : ''}</p>`;
+  const e = erc(C), ev = Math.sqrt(dot(e, mv(C, e))), emx = Math.max(...e);
+  st.innerHTML = `<p class="say">Give every stock the same share of the swings and the group would swing about <b>±${pct(ev)}</b> a year, against ±${pct(Math.sqrt(pv))} now.</p>` +
+    e.map((x, i) => ({i, x})).sort((a, b) => b.x - a.x).map(({i, x}) => { const d = x * usd, p = live(tick[i]); return `<div class="srow"><span class="tk" style="font-size:15px">${esc(tick[i])}</span><div class="sb"><i style="width:${(x / emx * 100).toFixed(1)}%"></i></div><span class="d">${money(d)}</span><span class="s">${pct(x)}${p ? ' · ' + Math.floor(d / p).toLocaleString('en-US') + ' sh' : ''}</span></div>`; }).join('') +
+    `<p class="why">Steadier stocks get more money and jumpy ones less, so no single stock drives the result. It ignores which stocks look cheap: check the Odds tab for that.</p><div class="btns"><button class="btn" id="copyalloc" type="button">Copy this</button></div>`;
+  st.dataset.copy = [`Holdings, ${money(usd)}: group swings about ±${pct(Math.sqrt(pv))} a year (2 years of daily prices).`,
+    ...rc.map((r, i) => `${tick[i]}: ${pct(w[i])} of the money, ${pct(r)} of the swings`),
+    close.length ? close.map(p => `${tick[p.i]} and ${tick[p.j]} ${word(p.c)} (${p.c.toFixed(2)})`).join('; ') : `Closest pair: ${tick[top.i]} and ${tick[top.j]} (${top.c.toFixed(2)})`,
+    `Steadier split (equal share of swings, about ±${pct(ev)}): ` + e.map((x, i) => `${tick[i]} ${money(x * usd)}`).join(', ')].join('\n');
+}
+let at; const allocLater = () => { clearTimeout(at); at = setTimeout(computeAlloc, 300); };
+function pxLine() {
+  const el = $('#pxline');
+  el.textContent = Q ? `Live prices from Yahoo Finance as of ${etTime(Q.at)}, refreshed about every 30 minutes on trading days. Daily moves through ${Q.last_close}.` : 'Live prices are not available right now; the page works again once the price files load.';
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); toast('Copied. Paste it into the group chat.'); }
+  catch { const t = document.createElement('textarea'); t.value = text; document.body.append(t); t.select(); let ok = false; try { ok = document.execCommand('copy'); } catch {} t.remove(); toast(ok ? 'Copied. Paste it into the group chat.' : 'Copy was blocked by the browser.'); }
+}
+
+// ---------- adding DCFs
+async function addFiles(files) {
+  const out = [];
+  for (const file of files) {
+    try { const co = await readFile(file); cos.push(co); const m = missing(co).length; out.push(`${tk(co)}: ${m ? m + ' number' + (m > 1 ? 's' : '') + ' to type in' : 'everything found'}`); }
+    catch (e) { out.push(`${file.name}: couldn't read it (${e.message})`); }
+  }
+  $('#msg').textContent = out.join(' · '); renderList(); recompute();
+}
+function example() {
+  const mk = (ticker, name, price, shares, nd, fcf0, growth, wacc, tg, gSd) => Object.assign(blank(), {ticker, name, price, shares, netDebt: nd, fcf0, growth, gLabels: ['2027', '2028', '2029', '2030', '2031'], wacc, tg, gSd, tgSd: 0.004, sample: true});
+  cos.push(mk('AERO', 'Made-up jet-engine maker', 214, 1050, 9800, 9400, [0.13, 0.12, 0.1, 0.09, 0.07], 0.092, 0.03, 0.028),
+    mk('DFNS', 'Made-up defense contractor', 164, 128, 4300, 1450, [0.07, 0.065, 0.06, 0.055, 0.05], 0.083, 0.025, 0.018),
+    mk('RAIL', 'Made-up railroad', 236, 606, 33000, 7200, [0.05, 0.05, 0.045, 0.04, 0.04], 0.078, 0.025, 0.015));
+  $('#msg').textContent = 'Three made-up companies loaded. Press Start over before adding the real DCFs.'; renderList(); recompute();
+}
+
+// ---------- events
+$('#pick').addEventListener('click', () => $('#file').click());
+$('#file').addEventListener('change', e => { if (e.target.files.length) addFiles([...e.target.files]); e.target.value = ''; });
+const drop = $('#drop');
+['dragenter', 'dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => { const fs = [...(e.dataTransfer?.files || [])]; if (fs.length) addFiles(fs); });
+$('#manual').addEventListener('click', () => { const co = blank(); co.name = 'Typed in'; cos.push(co); renderList(); recompute(); setTimeout(() => $(`#f-${co.id}-ticker`)?.focus(), 0); });
+$('#example').addEventListener('click', example);
+$('#clear').addEventListener('click', () => { cos.length = 0; $('#msg').textContent = ''; renderList(); recompute(); });
+$('#list').addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (!b) return; e.preventDefault(); const i = cos.findIndex(c => c.id === b.dataset.rm); if (i >= 0) cos.splice(i, 1); renderList(); recompute(); });
+$('#list').addEventListener('input', e => {
+  const el = e.target, co = cos.find(c => c.id === el.dataset.co); if (!co) return; const k = el.dataset.k;
+  if (k === 'ticker') { co.ticker = el.value.trim().toUpperCase().slice(0, 8); later(); return; }
+  let v = toNum(el.value); if (v !== null && isRate(k)) v /= 100;
+  if (/^s\d+$/.test(k)) co.series[+k.slice(1)] = v; else if (/^g\d+$/.test(k)) co.growth[+k.slice(1)] = v; else co[k] = v;
+  rowMeta(co); later();
+});
+$('#vals').addEventListener('click', e => {
+  if (!e.target.closest('#copy') || !RES.length) return;
+  copyText(['Odds each stock is worth more than today\'s price (DCF Lab, 5,000 runs per DCF):', ...RES.map(s => `${tk(s.co)}: ${tens(s.up).toLowerCase()} in 10 runs above today's ${money(s.price, 2)}. DCF says ${money(s.base, 2)}; most runs ${money(s.p10)}–${money(s.p90)}. ${verdict(s.up)[0]}.`)].join('\n'));
+});
+$('#hold').addEventListener('input', e => {
+  const el = e.target, i = +el.dataset.h; if (!HOLD[i]) return;
+  if (el.dataset.f === 't') HOLD[i].t = el.value.trim().toUpperCase().replace(/\./g, '-').replace(/[^A-Z0-9-]/g, '').slice(0, 8);
+  else { const v = toNum(el.value); HOLD[i].usd = v > 0 ? v : null; }
+  saveHold(); $('#clearhold').hidden = !HOLD.some(h => h.t); clearTimeout(HOLD[i]._t); HOLD[i]._t = setTimeout(() => holdInfo(i), 400); allocLater();
+});
+$('#hold').addEventListener('change', e => { const el = e.target, i = +el.dataset.h; if (el.dataset.f === 'usd' && HOLD[i] && fin(HOLD[i].usd)) el.value = HOLD[i].usd.toLocaleString('en-US'); });
+$('#hold').addEventListener('click', e => { const b = e.target.closest('[data-hrm]'); if (!b) return; HOLD.splice(+b.dataset.hrm, 1); saveHold(); holdHTML(); allocLater(); });
+$('#addrow').addEventListener('click', () => { HOLD.push({t: '', usd: null}); holdHTML(); $('#h-t-' + (HOLD.length - 1))?.focus(); });
+$('#fromdcf').addEventListener('click', () => { const have = new Set(HOLD.map(h => h.t)); const add = cos.map(c => c.ticker).filter(t => t && !have.has(t)); HOLD = HOLD.filter(h => h.t || h.usd); add.forEach(t => HOLD.push({t, usd: null})); if (!add.length) toast(cos.length ? 'Those stocks are already in the list.' : 'Add DCFs on the Odds tab first.'); saveHold(); holdHTML(); allocLater(); });
+$('#clearhold').addEventListener('click', () => { HOLD = []; saveHold(); holdHTML(); allocLater(); });
+$('#steady').addEventListener('click', e => { if (e.target.closest('#copyalloc') && $('#steady').dataset.copy) copyText($('#steady').dataset.copy); });
+const TABS = ['odds', 'alloc'];
+function show(tab, top) {
+  if (!TABS.includes(tab)) tab = 'odds';
+  TABS.forEach(t => { $('#p-' + t).hidden = t !== tab; $('#t-' + t).setAttribute('aria-selected', String(t === tab)); });
+  if (top) window.scrollTo(0, 0);
+  if (location.hash.slice(1) !== tab) { try { history.replaceState(null, '', '#' + tab); } catch {} }
+}
+document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => show(b.dataset.tab, true)));
+window.addEventListener('hashchange', () => show(location.hash.slice(1), true));
+document.addEventListener('keydown', e => { if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return; const i = +e.key; if (i >= 1 && i <= TABS.length) show(TABS[i - 1], true); });
+renderList(); recompute(); holdHTML(); computeAlloc(); pxLine(); show(location.hash.slice(1));
+getJSON('sectors.json').then(s => { if (s) { SECT = s; HOLD.forEach((h, i) => holdInfo(i)); allocLater(); } });
+getJSON('data/quotes.json').then(q => { if (q && q.px) { Q = q; recompute(); HOLD.forEach((h, i) => holdInfo(i)); allocLater(); } pxLine(); });
+}
+</script>
+</body>
+</html>
