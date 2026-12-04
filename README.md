@@ -3,10 +3,12 @@
 A page for the industrials sleeve, built for teammates who have never done quant work. It has two tabs:
 
 - **Odds**: drop in each analyst's DCF (Excel or CSV). The page reruns it 5,000 times with its guesses nudged within the
-  analyst's own bear-to-bull range and shows how often the stock comes out worth more than today's live price.
+  analyst's own bear-to-bull range and shows how often the stock comes out worth more than today's live price, and
+  what growth today's price assumes.
 - **Allocation**: type what the group holds or plans to buy. Using live prices and two years of daily price moves, it shows
-  where the money is, which stocks move together, how much of the group's ups and downs each stock causes, and a steadier
-  split in which every stock carries the same share of the swings.
+  where the money is, what the mix would have done over the last two years against the S&P 500 and industrials, which stocks
+  move together, how much of the group's ups and downs each stock causes, and a steadier split in which every stock carries
+  the same share of the swings. "Copy a link to this plan" shares the holdings in one link.
 
 DCF files are read only in the visitor's browser; nothing is uploaded. Holdings are saved only in the visitor's own browser.
 
@@ -19,8 +21,9 @@ computer needs to be on. A push to `main` or **Actions → prices → Run workfl
 
 ## Covering another stock
 
-Add its Yahoo symbol to `tickers.txt` (class shares use a dash, as in `BRK-B`) and commit. The next run fetches it. The list starts
-with the S&P 500 (from Wikipedia, 2026-12-04) plus some defense and industrial names outside it.
+Add its Yahoo symbol to `tickers.txt` (class shares use a dash, as in `BRK-B`) and commit. The next run fetches it. The list is the
+Russell 1000 (the iShares Russell 1000 ETF's holdings, Dec 2, 2026, plus S&P 500 members), a few extra defense and industrial
+names, and the SPY and XLI funds used as benchmarks. Refresh it about once a year after Russell's June reconstitution.
 
 ## Setup (once)
 
@@ -36,5 +39,5 @@ each scheduled run. If prices ever stop updating, open **Actions → prices** an
 
 - `index.html`: the page (plain HTML and JavaScript; the Excel reader loads from cdnjs).
 - `scripts/fetch_prices.py`: the price job (Python standard library only).
-- `tickers.txt`: the tickers the job covers. `sectors.json`: names and industries for S&P 500 members.
+- `tickers.txt`: the tickers the job covers. `sectors.json`: names and industries (S&P 500) or sectors (the rest of the Russell 1000).
 - Prices come from Yahoo Finance and are for research and discussion only, not investment advice.

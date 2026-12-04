@@ -82,8 +82,10 @@ def main():
     lc, stamp = last_close(), os.path.join(a.cache, '_built.txt')
     fresh = os.path.exists(stamp) and open(stamp).read().strip() == lc
     got = failed = 0
-    if not fresh:
-        for t in tickers:
+    # Full refetch once per trading day; in between, only tickers added since (no cached history yet).
+    todo = tickers if not fresh else [t for t in tickers if not os.path.exists(os.path.join(a.cache, f'{t}.json'))]
+    if todo:
+        for t in todo:
             h = history(t)
             if h is None:
                 failed += 1
@@ -91,7 +93,8 @@ def main():
             json.dump(h, open(os.path.join(a.cache, f'{t}.json'), 'w'), separators=(',', ':'))
             got += 1
             time.sleep(0.15)
-        open(stamp, 'w').write(lc)
+        if not fresh:
+            open(stamp, 'w').write(lc)
     have = []
     for t in tickers:
         src = os.path.join(a.cache, f'{t}.json')
@@ -112,7 +115,7 @@ def main():
     now = datetime.now(timezone.utc)
     json.dump({'at': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'last_close': lc, 'px': px, 't': tm, 'hist': have},
               open(f'{a.out}/data/quotes.json', 'w'), separators=(',', ':'))
-    print(f'dcflab {{"tickers": {len(tickers)}, "history": "{"cached" if fresh else f"fetched {got}, failed {failed}"}", '
+    print(f'dcflab {{"tickers": {len(tickers)}, "history": "{f"fetched {got}, failed {failed}" if todo else "cached"}", '
           f'"with_history": {len(have)}, "quotes": {len(px)}, "last_close": "{lc}"}}')
     if len(px) < len(tickers) // 2:
         sys.exit('too few quotes; Yahoo may be refusing requests')

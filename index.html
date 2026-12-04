@@ -92,6 +92,11 @@ input.miss{border-color:var(--down);background:#160606}
 .track .now{position:absolute;top:-8px;bottom:-8px;width:0;border-left:2px dashed var(--fg);margin-left:-1px}
 .track .now span{position:absolute;bottom:100%;transform:translateX(-50%);margin-bottom:2px;font-size:12.5px;color:var(--fg);white-space:nowrap}
 .ends{display:flex;justify-content:space-between;font-size:12.5px;color:var(--mut);font-variant-numeric:tabular-nums}
+.assume{margin:2px 0 0;font-size:14.5px;color:var(--mut);max-width:66ch}
+.assume b{color:var(--fg)}
+.fig{position:relative;height:300px;margin-top:4px}
+.fig svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.fig text{fill:var(--mut);font:12px var(--font);paint-order:stroke;stroke:#000;stroke-width:4px}
 .how{border-top:1px solid var(--rule);margin-top:34px;padding:14px 0 48px}
 .how summary{cursor:pointer;font-weight:500;min-height:32px}
 .how ul{margin:10px 0 0;padding-left:20px;color:var(--mut);display:flex;flex-direction:column;gap:8px;max-width:70ch}
@@ -199,26 +204,35 @@ input.miss{border-color:var(--down);background:#160606}
     <div class="btns">
       <button class="btn" id="addrow" type="button">Add a stock</button>
       <button class="btn ghost" id="fromdcf" type="button">Add the DCF stocks</button>
+      <button class="btn" id="share" type="button" hidden>Copy a link to this plan</button>
       <button class="btn ghost" id="clearhold" type="button" hidden>Clear</button>
     </div>
+    <p class="msg" id="planmsg" hidden></p>
     <p class="msg" id="pxline"></p>
   </section>
   <section class="step" aria-labelledby="a2s">
     <div class="sh"><span class="n">2</span><h2 id="a2s">Where the money is</h2></div>
     <div id="where"></div>
   </section>
+  <section class="step" aria-labelledby="a5s">
+    <div class="sh"><span class="n">3</span><h2 id="a5s">If we'd bought this two years ago</h2></div>
+    <div id="past"></div>
+    <div class="fig" id="past-fig" hidden><svg id="past-svg" role="img" aria-label="Value of this mix over two years, against the S&amp;P 500 and industrials"></svg></div>
+    <p class="msg" id="past-note"></p>
+  </section>
   <section class="step" aria-labelledby="a3s">
-    <div class="sh"><span class="n">3</span><h2 id="a3s">Where the swings come from</h2></div>
+    <div class="sh"><span class="n">4</span><h2 id="a3s">Where the swings come from</h2></div>
     <div id="swings"></div>
   </section>
   <section class="step" aria-labelledby="a4s">
-    <div class="sh"><span class="n">4</span><h2 id="a4s">A steadier split</h2></div>
+    <div class="sh"><span class="n">5</span><h2 id="a4s">A steadier split</h2></div>
     <div id="steady"></div>
   </section>
   <details class="how">
     <summary>How this works</summary>
     <ul>
       <li>Prices come from Yahoo Finance. A GitHub job refreshes them about every 30 minutes on trading days, so nobody's computer needs to be on.</li>
+      <li>The two-year look-back buys today's split on the first day of the price history and holds it, with dividends reinvested. "The market" is the S&amp;P 500 fund SPY; "industrials" is the sector fund XLI. Past prices are not a forecast.</li>
       <li>Swings use the last two years of daily price moves. Two stocks "move together" when they tend to rise and fall on the same days.</li>
       <li>Share of the swings is how much each stock adds to the ups and downs of the whole group, counting how it moves with the others. A stock can be a small share of the money and a big share of the swings.</li>
       <li>The steadier split gives every stock the same share of the swings (risk parity, from portfolio theory). It says nothing about which stocks are cheap: that is the Odds tab. Holdings are saved only in your own browser.</li>
@@ -320,7 +334,7 @@ function extract(sheets, file) {
     if (gr.length) {
       co.growth = gr.map(r => rate(pick(r))); co.gLabels = gr.map((r, i) => (r.label.match(/20\d\d/) || ['Year ' + (i + 1)])[0]);
       const be = gr.map(r => pickScen(r, 'bear')), bu = gr.map(r => pickScen(r, 'bull'));
-      if (be.every(fin) && bu.every(fin)) co.gSd = Math.max(0.005, (avg(bu.map(rate)) - avg(be.map(rate))) / 2.563);
+      if (be.every(fin) && bu.every(fin)) { co.gBear = avg(be.map(rate)); co.gBull = avg(bu.map(rate)); co.gSd = Math.max(0.005, (co.gBull - co.gBear) / 2.563); }
     }
   }
   const g = (pair, lo, hi) => { const r = find(rows, pair, v => rate(v) > lo && rate(v) < hi); return r ? rate(r.v) : null; };
@@ -374,6 +388,26 @@ function missing(co) {
   return m;
 }
 const ready = co => !missing(co).length && co.wacc > co.tg + 0.005;
+// What today's price assumes: the yearly cash-flow growth over the forecast years that makes the DCF worth exactly the price,
+// keeping the same WACC and long-term growth. Growth-row models get one flat rate; year-by-year models get their path scaled.
+function implied(co, price) {
+  let model, f, n;
+  if (co.mode === 'series') {
+    const s = co.series; n = s.length; if (!n) return null;
+    model = n > 1 && s[0] > 0 && s[n - 1] > 0 ? Math.pow(s[n - 1] / s[0], 1 / (n - 1)) - 1 : null;
+    f = x => dcf(co, co.wacc, co.tg, x);
+  } else {
+    const g = co.growth.filter(fin); n = g.length; if (!n) return null;
+    model = Math.pow(g.reduce((a, x) => a * (1 + x), 1), 1 / n) - 1;
+    const flat = {...co}; f = x => { flat.growth = g.map(() => x); return dcf(flat, co.wacc, co.tg, 0); };
+  }
+  let lo = -0.5, hi = 1.0;
+  if (!(f(lo) <= price)) return {n, model, under: true};
+  if (!(f(hi) >= price)) return {n, model, over: true};
+  for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (f(m) < price) lo = m; else hi = m; }
+  const x = (lo + hi) / 2, g = co.mode === 'series' ? (model === null ? null : (1 + model) * (1 + x) - 1) : x;
+  return {n, model, g, bull: co.gBull ?? null};
+}
 // Each run moves three guesses: the whole growth path (by the analyst's bear-to-bull spread, or 3 points), WACC (0.75 points)
 // and long-term growth (that spread, or 0.5 points). Part of each move is shared across stocks: rates and the sector move together.
 // "Today's price" is the live price when the price job covers the ticker, else the price in the DCF file.
@@ -387,7 +421,7 @@ function runs(co) {
     V[s] = dcf(co, w, tg, eg); if (V[s] > price) up++;
   }
   V.sort(); const q = p => V[Math.min(N - 1, Math.floor(p * N))];
-  return {co, price, isLive: lp !== null, p10: q(0.1), p90: q(0.9), up: up / N, base: dcf(co, co.wacc, co.tg)};
+  return {co, price, isLive: lp !== null, p10: q(0.1), p90: q(0.9), up: up / N, base: dcf(co, co.wacc, co.tg), imp: implied(co, price)};
 }
 function recompute() { RES = cos.filter(ready).map(runs).sort((a, b) => b.up - a.up); renderOdds(); }
 let tm; const later = () => { clearTimeout(tm); tm = setTimeout(recompute, 220); };
@@ -421,6 +455,18 @@ function rowMeta(co) {
 function renderList() { $('#list').innerHTML = cos.map(rowHTML).join(''); cos.forEach(rowMeta); $('#clear').hidden = !cos.length; }
 const verdict = up => up >= 0.65 ? ['Looks cheap', 'up'] : up >= 0.35 ? ['About fair', 'amb'] : ['Looks expensive', 'down'];
 const tens = up => { const n = Math.round(up * 10); return n === 0 && up > 0 ? 'Under 1' : n === 10 && up < 1 ? 'Over 9' : String(n); };
+function assumeHTML(s) {
+  const a = s.imp; if (!a) return '';
+  const yrs = `for the next ${a.n} year${a.n > 1 ? 's' : ''}`;
+  if (a.over) return `<p class="assume"><b>What today's price assumes:</b> <span class="down">more than 100% cash-flow growth a year ${yrs}. No growth rate in this DCF justifies the price.</span></p>`;
+  if (a.under) return `<p class="assume"><b>What today's price assumes:</b> <span class="up">cash flow shrinking by half every year ${yrs}, and it would still be worth more than the price.</span></p>`;
+  if (a.g === null) return '';
+  const mdl = a.model !== null ? ` The DCF's own forecast is about ${pctS(a.model)} a year${a.bull !== null ? `; its bull case about ${pctS(a.bull)}` : ''}.` : '';
+  const top = a.bull !== null ? a.bull : (a.model !== null ? a.model + 0.05 : null);
+  const judge = a.model === null ? '' : a.g <= a.model ? ' <span class="up">That is less than the DCF expects, so the price leaves room for error.</span>'
+    : top !== null && a.g > top ? ` <span class="down">That is more than ${a.bull !== null ? 'even the bull case' : 'the DCF expects, by a lot'}.</span>` : ' <span class="amb">That is above the DCF\'s forecast but within reach.</span>';
+  return `<p class="assume"><b>What today's price assumes:</b> cash flow growing about <b>${pctS(a.g)} a year</b> ${yrs}.${mdl}${judge}</p>`;
+}
 function renderOdds() {
   cos.forEach(rowMeta);
   const box = $('#vals');
@@ -432,7 +478,7 @@ function renderOdds() {
     const X = x => (x - a) / (b - a) * 100, xp = X(s.price), note = s.isLive ? (Math.abs(s.price / c.price - 1) > 0.005 ? ` <span class="mut">(live; the DCF file used ${money(c.price, 2)})</span>` : ' <span class="mut">(live)</span>') : ' <span class="mut">(from the DCF file)</span>';
     return `<div class="vrow"><div class="odds"><span class="big ${vc}">${tens(s.up)}</span><span class="of">out of 10 runs</span></div>
       <div class="body"><div class="vt"><span class="tk">${esc(tk(c))}</span><span class="nm">${esc(c.name)}</span><span class="verdict ${vc}">${vt}</span></div>
-      <p class="vs">In <b>${tens(s.up).toLowerCase()} out of 10</b> runs it came out worth more than today's price of <b>${money(s.price, 2)}</b>${note}. The DCF itself says <b>${money(s.base, 2)}</b>; most runs land between ${money(s.p10)} and ${money(s.p90)}.</p>
+      <p class="vs">In <b>${tens(s.up).toLowerCase()} out of 10</b> runs it came out worth more than today's price of <b>${money(s.price, 2)}</b>${note}. The DCF itself says <b>${money(s.base, 2)}</b>; most runs land between ${money(s.p10)} and ${money(s.p90)}.</p>${assumeHTML(s)}
       <div class="track" aria-label="Most runs between ${money(s.p10)} and ${money(s.p90)}; today ${money(s.price, 2)}"><i class="rng" style="left:${X(s.p10).toFixed(2)}%;width:${(X(s.p90) - X(s.p10)).toFixed(2)}%"></i><i class="mid" style="left:${X(s.base).toFixed(2)}%"></i><i class="now" style="left:${xp.toFixed(2)}%"><span style="${xp > 88 ? 'transform:translateX(-100%)' : xp < 12 ? 'transform:none' : ''}">today ${money(s.price)}</span></i></div>
       <div class="ends"><span>Low ${money(s.p10)}</span><span>High ${money(s.p90)}</span></div></div></div>`;
   }).join('') + `<p class="msg">Amber bar: where most runs land. Black line: the DCF's own answer. Dashed line: today's price.</p><div class="btns"><button class="btn" id="copy" type="button">Copy the results</button></div>`;
@@ -445,6 +491,7 @@ const saveHold = () => { try { localStorage.setItem('dcflab-hold', JSON.stringif
 const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
 const mv = (C, w) => C.map(r => dot(r, w));
 const pct = (x, d = 0) => fin(x) ? (x < 0 ? '−' : '') + Math.abs(x * 100).toFixed(d) + '%' : '—';
+const pctS = (x, d = 1) => fin(x) ? (x < 0 ? '−' : '+') + Math.abs(x * 100).toFixed(d) + '%' : '—';
 const nameOf = t => (SECT[t] && SECT[t].name) || t;
 function holdHTML() {
   if (!HOLD.length) HOLD.push({t: '', usd: null});
@@ -453,7 +500,7 @@ function holdHTML() {
     <div class="in usd"><input id="h-d-${i}" data-h="${i}" data-f="usd" inputmode="decimal" value="${fin(h.usd) ? esc(h.usd.toLocaleString('en-US')) : ''}" placeholder="0" aria-label="Dollars in ${esc(h.t || 'stock ' + (i + 1))}"><em>$</em></div>
     <div class="info" id="h-i-${i}"></div>
     <button class="x" type="button" data-hrm="${i}" aria-label="Remove row ${i + 1}">Remove</button></div>`).join('');
-  $('#clearhold').hidden = !HOLD.some(h => h.t);
+  $('#clearhold').hidden = !HOLD.some(h => h.t); $('#share').hidden = !HOLD.some(h => h.t && h.usd > 0);
   HOLD.forEach((h, i) => holdInfo(i));
 }
 async function holdInfo(i) {
@@ -462,7 +509,8 @@ async function holdInfo(i) {
   const p = live(h.t), s = SECT[h.t], hh = await hist(h.t);
   if (HOLD[i] !== h) return;
   if (p === null && !hh) { el.innerHTML = `<span class="warn">No price data for ${esc(h.t)}.</span> Check the ticker, or add it to tickers.txt in the repo.`; return; }
-  el.innerHTML = `<b>${esc(s ? s.name : (hh && hh.name) || h.t)}</b>${p !== null ? ` · ${money(p, 2)}` : ''}${fin(h.usd) && p ? ` · ${Math.floor(h.usd / p).toLocaleString('en-US')} shares` : ''}${s ? ` · ${esc(s.sub)}` : ''}`;
+  const ind = s ? (s.sub || s.sector) : null;
+  el.innerHTML = `<b>${esc((s && s.name) || (hh && hh.name) || h.t)}</b>${p !== null ? ` · ${money(p, 2)}` : ''}${fin(h.usd) && p ? ` · ${Math.floor(h.usd / p).toLocaleString('en-US')} shares` : ''}${ind ? ` · ${esc(ind)}` : ''}`;
 }
 function erc(C) {
   const n = C.length; let w = C.map((r, i) => 1 / Math.sqrt(r[i])), s = w.reduce((a, b) => a + b, 0); w = w.map(x => x / s);
@@ -473,14 +521,61 @@ function erc(C) {
   }
   return w;
 }
-let calcSeq = 0;
+let calcSeq = 0, PAST = null;
+function clearPast() { PAST = null; $('#past').innerHTML = ''; $('#past-fig').hidden = true; $('#past-note').textContent = ''; }
+const fmtD = d => new Date(d + 'T12:00:00').toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'});
+async function pastView(ok, my) {
+  if (!ok.length) { clearPast(); $('#past').innerHTML = '<p class="empty">No price history for these stocks yet.</p>'; return; }
+  const [spy, xli] = await Promise.all([hist('SPY'), hist('XLI')]); if (my !== calcSeq) return;
+  const sets = ok.map(x => new Map(x.d.d.map((d, i) => [d, x.d.c[i]]))), bm = [spy, xli].map(b => b ? new Map(b.d.map((d, i) => [d, b.c[i]])) : null);
+  const dates = ok[0].d.d.filter(d => sets.every(m => m.has(d)) && bm.every(m => !m || m.has(d)));
+  if (dates.length < 60) { clearPast(); $('#past').innerHTML = '<p class="empty">These stocks share too little price history to look back.</p>'; return; }
+  const usd = ok.reduce((a, x) => a + x.h.usd, 0), d0 = dates[0], sh = ok.map((x, i) => x.h.usd / sets[i].get(d0));
+  const mix = dates.map(d => sets.reduce((a, m, i) => a + sh[i] * m.get(d), 0)), bench = bm.map(m => m ? dates.map(d => usd * m.get(d) / m.get(d0)) : null);
+  let peak = mix[0], pi = 0, dd = 0, dp = 0, dt = 0;
+  mix.forEach((v, i) => { if (v > peak) { peak = v; pi = i; } if (v / peak - 1 < dd) { dd = v / peak - 1; dp = pi; dt = i; } });
+  let beta = null;
+  if (bench[0]) { const a = [], b = []; for (let i = 1; i < mix.length; i++) { a.push(mix[i] / mix[i - 1] - 1); b.push(bench[0][i] / bench[0][i - 1] - 1); }
+    const ma = a.reduce((x, y) => x + y, 0) / a.length, mb = b.reduce((x, y) => x + y, 0) / b.length; let cv = 0, vr = 0;
+    for (let i = 0; i < a.length; i++) { cv += (a[i] - ma) * (b[i] - mb); vr += (b[i] - mb) ** 2; } beta = vr > 0 ? cv / vr : null; }
+  const end = mix[mix.length - 1], ch = v => v / usd - 1, names = ['the S&P 500', 'industrials (XLI)'];
+  let txt = `Bought on ${fmtD(d0)} and held, this mix would be worth <b>${money(end)}</b> today (${pctS(ch(end))}).`;
+  const cmp = bench.map((b, k) => b ? `${money(b[b.length - 1])} (${pctS(ch(b[b.length - 1]))}) in ${names[k]}` : null).filter(Boolean);
+  if (cmp.length) txt += ` The same ${money(usd)} would be ${cmp.join(' or ')}.`;
+  let more = dd < -0.02 ? `Its worst drop along the way was <b>${pct(dd)}</b>, from ${fmtD(dates[dp])} to ${fmtD(dates[dt])}.` : 'It never dropped more than 2% along the way.';
+  if (fin(beta)) more += ` When the market moved 10%, this mix tended to move about <b>${Math.max(0, Math.round(beta * 10))}%</b> the same way.`;
+  $('#past').innerHTML = `<p class="say">${txt}</p><p class="vs">${more}</p>`;
+  $('#past-note').textContent = `Daily closes with dividends reinvested, ${fmtD(d0)} to ${fmtD(dates[dates.length - 1])}. Past prices are not a forecast.` + (ok.length < HOLD.filter(h => h.t && h.usd > 0).length ? ' Stocks without price history are left out.' : '');
+  PAST = {dates, mix, bench, usd}; $('#past-fig').hidden = false; drawPast();
+}
+function drawPast() {
+  const fig = $('#past-fig'), svg = $('#past-svg'); if (!PAST || fig.hidden) return;
+  const W = fig.clientWidth, H = fig.clientHeight; if (!W) return;
+  const narrow = W < 520, m = {l: narrow ? 50 : 64, r: narrow ? 74 : 168, t: 12, b: 28}, n = PAST.dates.length;
+  const all = [PAST.mix, ...PAST.bench.filter(Boolean)].flat(); let lo = Math.min(...all), hi = Math.max(...all); const pad = (hi - lo) * 0.06 || 1; lo -= pad; hi += pad;
+  const X = i => m.l + i / (n - 1) * (W - m.l - m.r), Y = v => m.t + (hi - v) / (hi - lo) * (H - m.t - m.b);
+  const step = [250, 500, 1000, 2000, 2500, 5000, 10000, 20000, 25000, 50000, 100000].find(s => (hi - lo) / s <= 5) || 250000;
+  const k = v => narrow ? '$' + (v / 1000).toFixed(v >= 100000 ? 0 : 1) + 'K' : money(v);
+  let o = '';
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) o += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="#171717"/><text x="${m.l - 8}" y="${(Y(v) + 4).toFixed(1)}" text-anchor="end">${k(v)}</text>`;
+  let last = ''; PAST.dates.forEach((d, i) => { const ym = d.slice(0, 7); if (ym !== last && /-(01|07)$/.test(ym) || (ym !== last && !narrow && /-(04|10)$/.test(ym))) o += `<text x="${X(i).toFixed(1)}" y="${H - 8}" text-anchor="middle">${new Date(d + 'T12:00:00').toLocaleDateString('en-US', {month: 'short', year: '2-digit'})}</text>`; last = ym; });
+  o += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(PAST.usd).toFixed(1)}" y2="${Y(PAST.usd).toFixed(1)}" stroke="#3a3a3a" stroke-dasharray="3 3"/>`;
+  const path = arr => arr.map((v, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ',' + Y(v).toFixed(1)).join('');
+  const lines = [[PAST.bench[1], '#7a7a7a', narrow ? 'XLI' : 'Industrials', '5 4', 1.5], [PAST.bench[0], '#d8d8d8', narrow ? 'S&P' : 'S&P 500', '', 1.5], [PAST.mix, '#ff9e1b', narrow ? 'Mix' : 'This mix', '', 2.5]].filter(l => l[0]);
+  for (const [arr, col, , dash, sw] of lines) o += `<path d="${path(arr)}" fill="none" stroke="${col}" stroke-width="${sw}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
+  const labs = lines.map(([arr, col, name]) => ({y: Y(arr[arr.length - 1]), col, t: `${name} ${k(arr[arr.length - 1])}`})).sort((a, b) => a.y - b.y);
+  for (let i = 1; i < labs.length; i++) if (labs[i].y - labs[i - 1].y < 16) labs[i].y = labs[i - 1].y + 16;
+  for (const l of labs) o += `<text x="${(W - m.r + 8).toFixed(1)}" y="${(l.y + 4).toFixed(1)}" style="fill:${l.col};font-weight:600">${esc(l.t)}</text>`;
+  svg.innerHTML = o;
+}
+const roPast = new ResizeObserver(() => drawPast());
 async function computeAlloc() {
   const my = ++calcSeq, rows = HOLD.filter(h => h.t && h.usd > 0), where = $('#where'), sw = $('#swings'), st = $('#steady');
-  if (!rows.length) { const e = '<p class="empty">Type at least one stock and how many dollars are in it.</p>'; where.innerHTML = e; sw.innerHTML = ''; st.innerHTML = ''; return; }
+  if (!rows.length) { const e = '<p class="empty">Type at least one stock and how many dollars are in it.</p>'; where.innerHTML = e; sw.innerHTML = ''; st.innerHTML = ''; clearPast(); return; }
   const total = rows.reduce((a, h) => a + h.usd, 0), mx = Math.max(...rows.map(h => h.usd));
   const order = rows.slice().sort((a, b) => b.usd - a.usd);
   const big = order.filter(h => h.usd / total > 0.4), subs = {};
-  for (const h of rows) { const k = SECT[h.t] ? SECT[h.t].sub : null; if (k) subs[k] = (subs[k] || 0) + h.usd; }
+  for (const h of rows) { const k = SECT[h.t] ? (SECT[h.t].sub || SECT[h.t].sector) : null; if (k) subs[k] = (subs[k] || 0) + h.usd; }
   const topSub = Object.entries(subs).sort((a, b) => b[1] - a[1])[0];
   let say = `<b>${money(total)}</b> across ${rows.length} stock${rows.length > 1 ? 's' : ''}.`;
   if (big.length) say += ` <span class="warn"><b>${esc(big[0].t)}</b> is ${pct(big[0].usd / total)} of the money, more than the usual 40% limit for one stock.</span>`;
@@ -490,6 +585,7 @@ async function computeAlloc() {
   sw.innerHTML = '<p class="msg">Loading two years of daily prices…</p>'; st.innerHTML = '';
   const H = await Promise.all(rows.map(h => hist(h.t))); if (my !== calcSeq) return;
   const ok = rows.map((h, i) => ({h, d: H[i]})).filter(x => x.d && x.d.d.length > 60), gone = rows.filter((h, i) => !H[i]).map(h => h.t);
+  pastView(ok, my);
   if (ok.length < 2) { sw.innerHTML = `<p class="empty">${gone.length ? `No price history for ${esc(gone.join(', '))}. ` : ''}Add at least two stocks that have price data to see how they move together.</p>`; st.innerHTML = ''; return; }
   const maps = ok.map(x => new Map(x.d.d.map((d, i) => [d, x.d.c[i]]))), dates = ok[0].d.d.filter(d => maps.every(m => m.has(d)));
   if (dates.length < 120) { sw.innerHTML = '<p class="empty">These stocks share fewer than 120 trading days of history, too few to compare.</p>'; st.innerHTML = ''; return; }
@@ -566,19 +662,32 @@ $('#list').addEventListener('input', e => {
 });
 $('#vals').addEventListener('click', e => {
   if (!e.target.closest('#copy') || !RES.length) return;
-  copyText(['Odds each stock is worth more than today\'s price (DCF Lab, 5,000 runs per DCF):', ...RES.map(s => `${tk(s.co)}: ${tens(s.up).toLowerCase()} in 10 runs above today's ${money(s.price, 2)}. DCF says ${money(s.base, 2)}; most runs ${money(s.p10)}–${money(s.p90)}. ${verdict(s.up)[0]}.`)].join('\n'));
+  copyText(['Odds each stock is worth more than today\'s price (DCF Lab, 5,000 runs per DCF):', ...RES.map(s => `${tk(s.co)}: ${tens(s.up).toLowerCase()} in 10 runs above today's ${money(s.price, 2)}. DCF says ${money(s.base, 2)}; most runs ${money(s.p10)}–${money(s.p90)}. ${verdict(s.up)[0]}.${s.imp && fin(s.imp.g) ? ` Today's price assumes about ${pctS(s.imp.g)} cash-flow growth a year (DCF forecast ${fin(s.imp.model) ? pctS(s.imp.model) : 'n/a'}).` : ''}`)].join('\n'));
 });
 $('#hold').addEventListener('input', e => {
   const el = e.target, i = +el.dataset.h; if (!HOLD[i]) return;
   if (el.dataset.f === 't') HOLD[i].t = el.value.trim().toUpperCase().replace(/\./g, '-').replace(/[^A-Z0-9-]/g, '').slice(0, 8);
   else { const v = toNum(el.value); HOLD[i].usd = v > 0 ? v : null; }
-  saveHold(); $('#clearhold').hidden = !HOLD.some(h => h.t); clearTimeout(HOLD[i]._t); HOLD[i]._t = setTimeout(() => holdInfo(i), 400); allocLater();
+  saveHold(); $('#clearhold').hidden = !HOLD.some(h => h.t); $('#share').hidden = !HOLD.some(h => h.t && h.usd > 0); clearTimeout(HOLD[i]._t); HOLD[i]._t = setTimeout(() => holdInfo(i), 400); allocLater();
 });
 $('#hold').addEventListener('change', e => { const el = e.target, i = +el.dataset.h; if (el.dataset.f === 'usd' && HOLD[i] && fin(HOLD[i].usd)) el.value = HOLD[i].usd.toLocaleString('en-US'); });
 $('#hold').addEventListener('click', e => { const b = e.target.closest('[data-hrm]'); if (!b) return; HOLD.splice(+b.dataset.hrm, 1); saveHold(); holdHTML(); allocLater(); });
 $('#addrow').addEventListener('click', () => { HOLD.push({t: '', usd: null}); holdHTML(); $('#h-t-' + (HOLD.length - 1))?.focus(); });
 $('#fromdcf').addEventListener('click', () => { const have = new Set(HOLD.map(h => h.t)); const add = cos.map(c => c.ticker).filter(t => t && !have.has(t)); HOLD = HOLD.filter(h => h.t || h.usd); add.forEach(t => HOLD.push({t, usd: null})); if (!add.length) toast(cos.length ? 'Those stocks are already in the list.' : 'Add DCFs on the Odds tab first.'); saveHold(); holdHTML(); allocLater(); });
 $('#clearhold').addEventListener('click', () => { HOLD = []; saveHold(); holdHTML(); allocLater(); });
+const planHash = () => '#plan=' + HOLD.filter(h => h.t && h.usd > 0).map(h => `${h.t}:${Math.round(h.usd)}`).join(',');
+function importPlan(hash) {
+  const items = decodeURIComponent(hash.slice(6)).split(',').map(x => x.split(':')).filter(p => /^[A-Z0-9-]{1,8}$/.test(p[0] || '') && +p[1] > 0).slice(0, 40).map(([t, d]) => ({t, usd: +d}));
+  if (!items.length) return false;
+  const mine = HOLD.filter(h => h.t || h.usd).map(h => ({t: h.t, usd: h.usd})), same = JSON.stringify(mine) === JSON.stringify(items);
+  if (mine.length && !same) { try { localStorage.setItem('dcflab-hold-prev', JSON.stringify(mine)); } catch {} }
+  HOLD = items; saveHold(); holdHTML(); allocLater();
+  const msg = $('#planmsg'); msg.hidden = false;
+  msg.innerHTML = `Opened a shared plan: ${items.length} stock${items.length > 1 ? 's' : ''}, ${money(items.reduce((a, h) => a + h.usd, 0))}.` + (mine.length && !same ? ' <button class="x" type="button" id="restore" style="color:var(--amber)">Bring back my own list</button>' : '');
+  return true;
+}
+$('#share').addEventListener('click', () => copyText(location.origin + location.pathname + planHash()));
+$('#planmsg').addEventListener('click', e => { if (!e.target.closest('#restore')) return; try { HOLD = JSON.parse(localStorage.getItem('dcflab-hold-prev') || '[]'); } catch { HOLD = []; } saveHold(); holdHTML(); allocLater(); $('#planmsg').hidden = true; });
 $('#steady').addEventListener('click', e => { if (e.target.closest('#copyalloc') && $('#steady').dataset.copy) copyText($('#steady').dataset.copy); });
 const TABS = ['odds', 'alloc'];
 function show(tab, top) {
@@ -588,9 +697,10 @@ function show(tab, top) {
   if (location.hash.slice(1) !== tab) { try { history.replaceState(null, '', '#' + tab); } catch {} }
 }
 document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => show(b.dataset.tab, true)));
-window.addEventListener('hashchange', () => show(location.hash.slice(1), true));
+const route = () => { if (location.hash.startsWith('#plan=') && importPlan(location.hash)) show('alloc', true); else show(location.hash.slice(1), true); };
+window.addEventListener('hashchange', route);
 document.addEventListener('keydown', e => { if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return; const i = +e.key; if (i >= 1 && i <= TABS.length) show(TABS[i - 1], true); });
-renderList(); recompute(); holdHTML(); computeAlloc(); pxLine(); show(location.hash.slice(1));
+renderList(); recompute(); holdHTML(); computeAlloc(); pxLine(); roPast.observe($('#past-fig')); if (location.hash.startsWith('#plan=') && importPlan(location.hash)) show('alloc'); else show(location.hash.slice(1));
 getJSON('sectors.json').then(s => { if (s) { SECT = s; HOLD.forEach((h, i) => holdInfo(i)); allocLater(); } });
 getJSON('data/quotes.json').then(q => { if (q && q.px) { Q = q; recompute(); HOLD.forEach((h, i) => holdInfo(i)); allocLater(); } pxLine(); });
 }
