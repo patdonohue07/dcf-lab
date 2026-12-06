@@ -322,7 +322,7 @@ const cos = []; let RES = [], seq = 0;
 // ---------- reading a DCF workbook
 const SCEN = {bear: /^(bear|downside|low|pessimistic)( case)?$/i, base: /^(base|mid|central|expected)( case)?$/i, bull: /^(bull|upside|high|optimistic)( case)?$/i};
 const R = {
-  title: /^(.*?)\s*\(([A-Z][A-Z0-9.-]{0,6})\)/,
+  title: /^(.*?)\s*\(([A-Z][A-Z.-]{0,6})\)/,
   price: [/(spot|share|current|stock|last|closing|market) price|^price\b/, /target|implied|value|consensus|morningstar|exercise|strike|52|high|low|avg|average|offer|deal|vs\b|growth|cagr|\/|change|chg|\bx\b|return|%|multiple|ratio|yield/],
   shares: [/diluted shares|shares outstanding|share count|^shares\b|number of shares|weighted average shares|^diluted s/, /price|value|repurchas|buyback|issued|per share|%/],
   nd: [/net debt/, /ebitda|\/|ratio|multiple|^less|^plus|%|change|\bx\b/],
@@ -339,19 +339,21 @@ const R = {
 function scan(sheets) {
   const out = [];
   for (const sh of sheets) {
-    let scen = null, gap = 0;
+    let scen = null, gap = 0, lastScen = null;
     sh.rows.forEach((row, r) => {
       const cells = (row || []).map((v, c) => ({c, v})).filter(x => x.v !== null && x.v !== undefined && String(x.v).trim() !== '');
       if (!cells.length) { if (++gap >= 2) scen = null; return; }
       const strs = cells.filter(x => typeof x.v === 'string' && toNum(x.v) === null), sc = {};
       for (const x of strs) for (const k in SCEN) if (SCEN[k].test(String(x.v).trim())) sc[k] = x.c;
-      const hdr = sc.base !== undefined && Object.keys(sc).length >= 2; if (hdr) scen = sc;
+      const hdr = sc.base !== undefined && Object.keys(sc).length >= 2; if (hdr) { scen = sc; lastScen = sc; }
       const lc = strs.length ? strs[0].c : -1, label = strs.length ? String(strs[0].v).trim() : '';
       const nums = cells.filter(x => x.c > lc && toNum(x.v) !== null).map(x => ({c: x.c, v: toNum(x.v)}));
       // One blank row inside a Bear/Base/Bull table doesn't end it; a row without numbers in two of its columns does.
       if (gap && scen && !hdr && Object.values(scen).filter(c => nums.some(n => n.c === c)).length < 2) scen = null;
+      // a later row with numbers in two of the last table's columns belongs to that table again
+      if (!scen && lastScen && !hdr && Object.values(lastScen).filter(c => nums.some(n => n.c === c)).length >= 2) scen = lastScen;
       gap = 0;
-      out.push({sheet: sh.name, r, label, low: label.toLowerCase().replace(/\s+/g, ' '), nums, hdr, scen: hdr ? null : scen});
+      out.push({sheet: sh.name, r, label, low: label.toLowerCase().replace(/\s+/g, ' '), nums, hdr, scen: hdr ? null : scen, lastScen});
     });
   }
   return out;
@@ -370,7 +372,9 @@ function extract(sheets, file) {
   for (const pass of [0, 1]) {                               // titles without numbers beside them first
     for (const row of rows0.slice(0, 15)) {
       const m = R.title.exec(row.label);
-      if (!m || (pass === 0 ? row.nums.length : NOTITLE.test(m[1])) || NOTICK.has(m[2].replace(/[.-]$/, ''))) continue;
+      const tk0 = m && m[2].replace(/[.-]$/, '').replace(/\./g, '-');
+      // and, once the price list has loaded, it must be a stock the lab covers ("Return on capital (ROIC)" is not)
+      if (!m || (pass === 0 ? row.nums.length : NOTITLE.test(m[1])) || NOTICK.has(tk0) || (Q && Q.px && !(tk0 in Q.px))) continue;
       co.name = m[1].replace(/[—–-]\s*$/, '').trim(); co.ticker = m[2].replace(/\./g, '-'); break;
     }
     if (co.ticker) break;
@@ -398,24 +402,34 @@ function extract(sheets, file) {
       if (less.v < 0) co.unitNote = `"${less.row.label}" is ${money(less.v)}; it was read as net debt of ${money(Math.abs(less.v))}. If the company has net cash instead, type the net debt as a negative number.`;
     } else { const d = find(rows, R.debt); if (d) { const c = find(rows, R.cash), p = find(rows, R.pref), m = find(rows, R.mino); set('netDebt', Math.abs(d.v) + (p ? Math.abs(p.v) : 0) + (m ? Math.abs(m.v) : 0) - (c ? Math.abs(c.v) : 0)); const oth = (p ? Math.abs(p.v) : 0) + (m ? Math.abs(m.v) : 0); if (oth > 0) co.ndOther = oth; } }
   }
-  // The forecast: a free-cash-flow row with 3+ numbers that isn't a historical one. When a row of year headings sits
-  // above it, only the forecast years count (a trailing "CAGR" column or the actual years are left out).
-  const ser = rows.find(r => !r.hdr && R.fcf[0].test(r.low) && !R.fcf[1].test(r.low) && !/histor|actual|\bltm\b|\bttm\b|past/.test(r.low) && r.nums.length >= 3);
-  if (ser) {
-    const per = rows.find(r => r.sheet === ser.sheet && /discount period|discounting period|^periods?\b|discount year|years? discounted/.test(r.low) && r.nums.length >= 2);
-    const sh = sheets.find(x => x.name === ser.sheet), heads = {};
-    for (let r = ser.r - 1; r >= Math.max(0, ser.r - 25) && sh; r--) {
-      const row = sh.rows[r] || [], ys = row.map((v, c) => [c, String(v ?? '').trim()]).filter(([c, v]) => v && (YEARCOL.test(v) || (typeof row[c] === 'number' && row[c] >= 1990 && row[c] <= 2100 && Number.isInteger(row[c]))));
+  // Year headings above a row: {column: heading}. Forecast columns only, when the headings mark actual and estimated years
+  // (2025A, 2026E) or, with plain years, the years from this one on; a trailing "CAGR" or other column is left out.
+  const yearCols = row => {
+    const sh = sheets.find(x => x.name === row.sheet), heads = {};
+    for (let r = row.r - 1; r >= Math.max(0, row.r - 25) && sh; r--) {
+      const cells = sh.rows[r] || [], ys = cells.map((v, c) => [c, String(v ?? '').trim()]).filter(([c, v]) => v && (YEARCOL.test(v) || (typeof cells[c] === 'number' && cells[c] >= 1990 && cells[c] <= 2100 && Number.isInteger(cells[c]))));
       if (ys.length >= 3) { for (const [c, v] of ys) heads[c] = v; break; }
     }
-    let nums = ser.nums;
-    if (Object.keys(heads).length) {
-      const fc = c => /[efp]$|est$/i.test(heads[c]), anyF = Object.keys(heads).some(fc);
-      const keep = nums.filter(x => heads[x.c] !== undefined && (!anyF || fc(x.c)));
-      if (keep.length >= 2) nums = keep;
-    }
+    const cols = Object.keys(heads).map(Number); if (!cols.length) return null;
+    const fc = c => /[efp]$|est$/i.test(heads[c]), yr = c => +((/(19|20)\d\d/.exec(heads[c]) || [])[0] || NaN), now = new Date().getFullYear();
+    let keep = cols.some(fc) ? cols.filter(fc) : cols;
+    if (!cols.some(fc) && keep.filter(c => yr(c) >= now).length >= 2) keep = keep.filter(c => !(yr(c) < now));
+    return {heads, keep: new Set(keep)};
+  };
+  // The forecast: a free-cash-flow row with 3+ numbers that isn't a historical one; of several, the one with the most
+  // forecast years under the headings.
+  const sers = rows.filter(r => !r.hdr && R.fcf[0].test(r.low) && !R.fcf[1].test(r.low) && !/histor|actual|\bltm\b|\bttm\b|past/.test(r.low) && r.nums.length >= 3);
+  let ser = null, serNums = null, serF = -1;
+  for (const r of sers) {
+    const yc = yearCols(r), ns = yc ? r.nums.filter(x => yc.keep.has(x.c)) : r.nums, nf = yc ? ns.length : 0;
+    if (!ser || (r.sheet === ser.sheet && nf > serF)) { ser = r; serNums = ns.length >= 2 ? ns : r.nums; serF = nf; }
+  }
+  if (ser) {
+    const per = rows.find(r => r.sheet === ser.sheet && /discount period|discounting period|^periods?\b|discount year|years? discounted/.test(r.low) && r.nums.length >= 2);
+    const nums = serNums;
     let pts = nums.map((x, i) => ({f: x.v, p: i + 1}));
     if (per) { const pm = new Map(per.nums.map(x => [x.c, x.v])); pts = nums.filter(x => pm.has(x.c) && pm.get(x.c) > 0).map(x => ({f: x.v, p: pm.get(x.c)})); }
+    pts.sort((a, b) => a.p - b.p);
     if (pts.length) { co.mode = 'series'; co.series = pts.map(x => x.f); co.periods = pts.map(x => x.p); co.gLabels = pts.map(x => 'Year ' + x.p); }
   }
   if (co.mode !== 'series') {
@@ -423,15 +437,29 @@ function extract(sheets, file) {
     f = find(rows, [new RegExp('(' + R.fcf[0].source + ').*(base|start|normali[sz]ed|year 0|current year)|(base|start|normali[sz]ed).*(' + R.fcf[0].source + ')'), R.fcf[1]], v => v !== 0)
       || find(rows, [R.fcf[0], new RegExp(R.fcf[1].source + '|histor|actual|past|\\b20\\d\\da\\b')], v => v !== 0) || find(rows, R.fcf, v => v !== 0);
     if (f) set('fcf0', f.v);
-    // Growth rows; in a Bear/Base/Bull table a year with an empty Base cell stays in, as a missing (red) box.
-    let gr = rows.filter(r => !r.hdr && R.grow[0].test(r.low) && !R.grow[1].test(r.low) && ((pick(r) !== null && Math.abs(pick(r)) <= 300) || (r.scen && r.nums.length)));
+    // Growth rows, one a year. A year's row with no number (or, in a Bear/Base/Bull table, an empty Base cell) stays in
+    // as a missing (red) box rather than shifting the later years.
+    let gr = rows.filter(r => !r.hdr && R.grow[0].test(r.low) && !R.grow[1].test(r.low) && ((pick(r) !== null && Math.abs(pick(r)) <= 300) || (r.scen && r.nums.length) || (!r.nums.length && /(19|20)\d\d|year\s*\d/.test(r.low))));
     const run = []; for (const r of gr) { const pv = run[run.length - 1]; if (pv && (r.sheet !== pv.sheet || r.r - pv.r > 2)) break; run.push(r); } gr = run;
-    // One unit for the whole block: if any year is written as a percent number (8 for 8%), they all are.
-    const pctUnit = gr.some(r => pick(r) !== null && Math.abs(pick(r)) > 1.5), u = v => fin(v) ? (pctUnit ? v / 100 : v) : null;
-    if (gr.length && gr.every(r => pick(r) === null || Math.abs(u(pick(r))) < 3)) {
-      co.growth = gr.map(r => u(pick(r))); co.gLabels = gr.map((r, i) => (r.label.match(/20\d\d/) || ['Year ' + (i + 1)])[0]);
-      const be = gr.map(r => pickScen(r, 'bear')), bu = gr.map(r => pickScen(r, 'bull'));
-      if (be.every(fin) && bu.every(fin)) { co.gBear = avg(be.map(u)); co.gBull = avg(bu.map(u)); co.gSd = Math.max(0.005, Math.abs(co.gBull - co.gBear) / 2.563); }
+    while (gr.length && pick(gr[0]) === null && !gr[0].nums.length && gr.length > 1 && !/(19|20)\d\d|year\s*\d/.test(gr[0].low)) gr.shift();
+    // In a growth block laid out as a Bear/Base/Bull table, a year whose numbers sit only in the Bear or Bull column has an
+    // empty Base cell: missing, not the Bear value. (Single numbers below a table, like a WACC row, are not affected.)
+    const tableRun = gr.some(r => r.scen), gpick = r => { const sc = r.scen || r.lastScen; return tableRun && sc && r.nums.length && r.nums.every(n => Object.values(sc).includes(n.c)) && !r.nums.some(n => n.c === sc.base) ? null : pick(r); };
+    let vals = gr.map(gpick), labels = gr.map((r, i) => (r.label.match(/20\d\d/) || ['Year ' + (i + 1)])[0]), scenRows = gr;
+    // One growth row with the years across the columns: the whole row is the path.
+    if (gr.length === 1 && gr[0].nums.length >= 2 && !gr[0].scen) {
+      const yc = yearCols(gr[0]), ns = yc ? gr[0].nums.filter(x => yc.keep.has(x.c)) : gr[0].nums;
+      if (ns.length >= 2) { vals = ns.map(x => x.v); labels = ns.map((x, i) => yc ? String(yc.heads[x.c]).replace(/^fy\s*/i, '') : 'Year ' + (i + 1)); scenRows = []; }
+    }
+    // Units: percent numbers (8 for 8%) anywhere in the block make it a percent block, where a small value like 0.10 is
+    // still a fraction; a block of only 0.8-1.5 values (1, 1.2, 0.8) is percents too, said in a note.
+    const got = vals.filter(v => v !== null), pctUnit = got.some(v => Math.abs(v) > 1.5), smallPct = !pctUnit && got.length > 0 && got.every(v => Math.abs(v) >= 0.8);
+    const u = v => !fin(v) ? null : pctUnit ? (Math.abs(v) >= 0.5 ? v / 100 : v) : smallPct ? v / 100 : v;
+    if (vals.length && vals.every(v => v === null || Math.abs(u(v)) < 3)) {
+      co.growth = vals.map(u); co.gLabels = labels; co.gFixed = true;
+      if (smallPct) co.unitNote = (co.unitNote ? co.unitNote + ' ' : '') + `The growth rates (${got.slice(0, 3).join(', ')}${got.length > 3 ? ', …' : ''}) were read as percents (${got.slice(0, 3).map(v => v + '%').join(', ')}${got.length > 3 ? ', …' : ''}). If they meant ${Math.round(got[0] * 100)}% and up, type them in again.`;
+      const be = scenRows.map(r => pickScen(r, 'bear')), bu = scenRows.map(r => pickScen(r, 'bull'));
+      if (scenRows.length && be.every(fin) && bu.every(fin)) { co.gBear = avg(be.map(u)); co.gBull = avg(bu.map(u)); co.gSd = Math.max(0.005, Math.abs(co.gBull - co.gBear) / 2.563); }
     }
   }
   const g = (pair, lo, hi) => { const r = find(rows, pair, v => rate(v) > lo && rate(v) < hi); return r ? rate(r.v) : null; };
@@ -448,8 +476,9 @@ function extract(sheets, file) {
     if (!fin(we) && fin(co.price) && fin(co.shares) && fin(co.netDebt)) { const E = co.price * co.shares, D = Math.max(co.netDebt, 0); we = E / (E + D); wd = 1 - we; }
     if (fin(coe) && fin(we) && (fin(kd) || !(wd > 0.01))) set('wacc', we * coe + (fin(kd) && fin(wd) ? wd * kd : 0));
   }
-  f = find(rows, R.tg, v => rate(v) > -0.03 && rate(v) < 0.08);
-  if (f) { set('tg', rate(f.v)); const b = pickScen(f.row, 'bear'), u = pickScen(f.row, 'bull'); if (fin(b) && fin(u)) co.tgSd = Math.max(0.001, (rate(u) - rate(b)) / 2.563); }
+  const tgRate = v => { const r = rate(v); return r > -0.03 && r < 0.08 ? r : v >= 0.5 && v <= 1.5 ? v / 100 : NaN; };   // "1" here can only mean 1%
+  f = find(rows, R.tg, v => fin(tgRate(v)));
+  if (f) { set('tg', tgRate(f.v)); const b = pickScen(f.row, 'bear'), u = pickScen(f.row, 'bull'); if (fin(b) && fin(u)) co.tgSd = Math.max(0.001, Math.abs(tgRate(u) - tgRate(b)) / 2.563); }
   f = find(rows, R.mv, v => v > 0); if (f) co.modelValue = f.v;
   // Units: the math works in any consistent units (all $M with shares in M, or all $000s with shares in 000s). A share count
   // in a different unit from the dollar figures shows up as a value per share off from the price by a power of 1,000.
@@ -581,7 +610,7 @@ function missing(co) {
   else {
     if (!fin(co.fcf0)) m.push('fcf0');
     // Blank years at the end just shorten the forecast; a blank year before a filled one would shift every later year.
-    if (!co.growth.some(fin)) m.push('g0'); else { const last = co.growth.map(fin).lastIndexOf(true); co.growth.forEach((g, i) => { if (i < last && !fin(g)) m.push('g' + i); }); }
+    if (!co.growth.some(fin)) m.push('g0'); else { const last = co.gFixed ? co.growth.length : co.growth.map(fin).lastIndexOf(true); co.growth.forEach((g, i) => { if (i < last && !fin(g)) m.push('g' + i); }); }
   }
   return m;
 }
@@ -615,20 +644,21 @@ function runs(co) {
   const N = SIMS, zr = ZR, zs = ZS, z = normals(hash(co.ticker || co.name || co.id), 3 * N), gs = co.gSd ?? 0.03, ts = co.tgSd ?? 0.005;
   // When WACC sits close to long-term growth, the usual rate moves would often push WACC below growth, and the limits
   // that stop that would drag every run below the DCF's own value. Such DCFs get proportionally smaller rate moves and a
-  // limit scaled to their own spread, so the runs stay centred on the DCF. Spreads of about 2.7 points or more are unchanged.
-  const d0 = co.wacc - co.tg, k = Math.min(1, d0 / (3 * Math.hypot(0.0075, ts))), gap = Math.min(0.015, d0 / 4), wLo = Math.min(0.03, co.wacc / 2);
+  // limit scaled to their own spread, so the runs stay centred on the DCF. Wider spreads (about 2.7 points or more with
+  // the usual long-term-growth spread) keep the usual moves; only the WACC floor, 3% or half the WACC if lower, is new.
+  const d0 = co.wacc - co.tg, k = Math.min(1, d0 / (3 * Math.hypot(0.0075, ts))), gap = k < 1 ? Math.min(0.015, d0 / 4) : 0.015, wLo = Math.min(0.03, co.wacc / 2);
   const lp = co.sample ? null : live(co.ticker), price = lp ?? co.price, V = new Float64Array(N); let up = 0;
   for (let s = 0; s < N; s++) {
     const eg = gs * (Math.sqrt(0.4) * zs[s] + Math.sqrt(0.6) * z[3 * s]);
     const w = Math.max(wLo, co.wacc + k * 0.0075 * (Math.sqrt(0.6) * zr[s] + Math.sqrt(0.4) * z[3 * s + 1]));
-    const tg = Math.min(Math.max(co.tg + k * ts * z[3 * s + 2], -0.02), w - gap);
+    const tg = Math.min(Math.max(co.tg + k * ts * z[3 * s + 2], Math.min(-0.02, co.tg - 0.03)), w - gap);
     V[s] = dcf(co, w, tg, eg); if (V[s] > price) up++;
   }
   V.sort(); const q = p => V[Math.min(N - 1, Math.floor(p * N))];
   return {co, price, isLive: lp !== null, p10: q(0.1), p90: q(0.9), up: up / N, base: dcf(co, co.wacc, co.tg), imp: implied(co, price)};
 }
 function recompute() { RES = cos.filter(ready).map(runs).sort((a, b) => b.up - a.up); renderOdds(); saveDcfs(); }
-const DKEY = 'dcflab-dcfs', FKEYS = ['ticker', 'name', 'file', 'price', 'shares', 'netDebt', 'mode', 'fcf0', 'growth', 'gLabels', 'series', 'periods', 'wacc', 'tg', 'gSd', 'tgSd', 'gBear', 'gBull', 'modelValue', 'unitNote', 'ndOther', 'adj', 'link'];
+const DKEY = 'dcflab-dcfs', FKEYS = ['ticker', 'name', 'file', 'price', 'shares', 'netDebt', 'mode', 'fcf0', 'growth', 'gLabels', 'series', 'periods', 'wacc', 'tg', 'gSd', 'tgSd', 'gBear', 'gBull', 'modelValue', 'unitNote', 'ndOther', 'adj', 'link', 'gFixed'];
 const r6 = x => fin(x) ? +x.toPrecision(6) : x;
 function toData(co, short) {
   const o = {};
@@ -642,7 +672,8 @@ function fromData(o) {
   co.name = String(o.name || '').slice(0, 80); co.file = String(o.file || '').slice(0, 120);
   for (const k of ['price', 'shares', 'netDebt', 'fcf0', 'wacc', 'tg', 'gSd', 'tgSd', 'gBear', 'gBull', 'modelValue', 'ndOther']) co[k] = num(o[k]);
   if (o.adj === true) co.adj = true;
-  if (o.link === true) co.link = true;                            // opened from a shared link, not the visitor's own
+  if (o.link === true) co.link = true;
+  if (o.gFixed === true) co.gFixed = true;                            // opened from a shared link, not the visitor's own
   co.mode = o.mode === 'series' ? 'series' : 'growth';
   co.growth = arr(o.growth, 15).map(num); if (!co.growth.length) co.growth = [null, null, null, null, null];
   co.series = arr(o.series, 15).map(num); co.periods = arr(o.periods, 15).map(num);

@@ -32,15 +32,22 @@ BASE = 'https://query1.finance.yahoo.com'
 BUDGET = 12 * 60     # seconds for steps 2 and 3 together; the workflow allows 20 minutes for the whole job
 STREAK = 25          # this many failures in a row means Yahoo is refusing requests: stop and retry next run
 FVER = 2             # bump when FTYPES or the stored fields change, so every ticker's financials are refetched
+HVER = 1             # bump when the stored history fields change (1: split events), so every history is refetched once
+MV_DAYS = 400        # a market value older than this says too little about today's share count
+LAST = {'status': 'ok'}   # how the latest request ended: 'ok', 'notfound' or 'error' (refusals and network trouble)
 
 
 def get(url, tries=3):
+    LAST['status'] = 'error'
     for k in range(tries):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=30) as r:
-                return json.loads(r.read())
+                out = json.loads(r.read())
+            LAST['status'] = 'ok'
+            return out
         except urllib.error.HTTPError as e:
             if e.code == 404:
+                LAST['status'] = 'notfound'
                 return None
             if k < tries - 1:
                 time.sleep((6 if e.code == 429 else 1) * (k + 1))
@@ -116,13 +123,16 @@ def history(t):
                 continue
             by_day[datetime.fromtimestamp(x, ET).date().isoformat()] = (round(c, 4), num(v))   # one bar a day, the last
         rows = [(d,) + by_day[d] for d in sorted(by_day)]
-        splits = []
+    except Exception:  # noqa: BLE001  (any reply of another shape is unusable)
+        return None
+    splits = []
+    try:                                           # a damaged split list must not cost the price history
         for k, e in ((r.get('events') or {}).get('splits') or {}).items():
             n, dn = num((e or {}).get('numerator')), num((e or {}).get('denominator'))
             if n and dn and n > 0 and dn > 0 and n != dn:
                 splits.append([datetime.fromtimestamp(int(k), ET).date().isoformat(), n / dn])
-    except (TypeError, KeyError, IndexError, ValueError, OverflowError, AttributeError):
-        return None
+    except Exception:  # noqa: BLE001
+        splits = []
     # A new listing's first days can trade a sliver of its normal volume at odd prices (when-issued trading): drop
     # leading days under 2% of the stock's recent median daily volume (the last 20 days, so a listing only weeks old,
     # whose own median would still be a thin day, is caught too).
@@ -138,8 +148,8 @@ def history(t):
         rows.pop()
     if not rows:
         return None
-    meta = r.get('meta') or {}
-    out = {'t': t, 'name': meta.get('longName') or meta.get('shortName') or t, 'cur': meta.get('currency'),
+    meta = r.get('meta') if isinstance(r.get('meta'), dict) else {}
+    out = {'t': t, 'name': str(meta.get('longName') or meta.get('shortName') or t), 'cur': meta.get('currency'),
            'd': [d for d, _ in rows], 'c': [c for _, c in rows]}
     if splits:
         out['splits'] = sorted(splits)
@@ -170,6 +180,8 @@ def timeseries(t, types):
                 continue
             seen.add(k)
             pts = {}                               # one point per date (the last one Yahoo lists)
+            if not isinstance(r.get(k) or [], list):
+                continue                           # a damaged series is skipped, not the whole company
             for v in r.get(k) or []:
                 if not isinstance(v, dict) or not isinstance(v.get('asOfDate'), str):
                     continue                       # an odd point is skipped, not the whole company
@@ -177,9 +189,10 @@ def timeseries(t, types):
                 if raw is not None:
                     c = v.get('currencyCode')
                     pts[v['asOfDate']] = (raw, c if isinstance(c, str) and c else None)
-            # A point without a currency code takes its series' currency when the series has exactly one other than
-            # USD (a euro reporter's point must not pass as dollars); otherwise it is taken as USD.
-            codes = {c for _, c in pts.values() if c and c != 'USD'}
+            # A point without a currency code takes its series' currency when every coded point has the same one and it
+            # isn't USD (a euro reporter's point must not pass as dollars); otherwise, as in a series that switched from
+            # euros to dollars (NIQ in 2025), it is taken as USD.
+            codes = {c for _, c in pts.values() if c}
             dflt = next(iter(codes)) if len(codes) == 1 else 'USD'
             out = []
             for d in sorted(pts):
@@ -266,6 +279,21 @@ def good_hist(h):
     return h
 
 
+def good_fund(f, t):
+    """A cached financials file in the shape fundamentals() writes, else None (a damaged file is fetched again now)."""
+    if not isinstance(f, dict) or f.get('t') != t:
+        return None
+    pt = lambda p: (isinstance(p, list) and len(p) in (2, 3) and isinstance(p[0], str) and num(p[1]) is not None
+                    and (len(p) == 2 or isinstance(p[2], str)))
+    for k in ('fcfTTM', 'debt', 'cash', 'int', 'shares', 'mcap'):
+        if f.get(k) is not None and not pt(f[k]):
+            return None
+    for k in ('fcf', 'rev'):
+        if f.get(k) is not None and not (isinstance(f[k], list) and all(pt(p) for p in f[k])):
+            return None
+    return f if f.get('fcfTTM') or f.get('fcf') else None
+
+
 def tickers_from(path):
     """Ticker symbols, one a line (its first word; '#' starts a comment), upper-case with dots as dashes, no repeats."""
     out = []
@@ -293,7 +321,7 @@ def refresh(todo, fetch, keep, deadline, label):
             data = None
         if data is None:
             failed += 1
-            streak += 1
+            streak = streak + 1 if LAST['status'] == 'error' else 0   # a stock with no data isn't Yahoo refusing
             continue
         streak = 0
         keep(t, data)
@@ -352,7 +380,8 @@ def main():
     kept = []
     for t in tickers:
         q = prev.get(t)
-        if t not in px and isinstance(q, list) and len(q) == 2 and num(q[0]) and q[0] > 0:
+        if t not in px and isinstance(q, list) and len(q) == 2 and num(q[0]) and q[0] > 0 and num(q[1]) \
+                and time.time() - q[1] < 30 * 86400:   # a price over a month old is dropped rather than shown
             px[t], tm[t] = q[0], num(q[1])
             kept.append(t)
     if fresh < len(tickers):
@@ -375,7 +404,9 @@ def main():
         if old and len(old['d']) >= 60 and len(h['d']) < len(old['d']) // 2:
             print(f'history: {t}: Yahoo sent {len(h["d"])} days against {len(old["d"])} cached; kept the cached ones')
             h = old                                # a sudden short reply (stopped trading, glitch) must not wipe the history
-        h['asof'] = day
+        # The close this history was refreshed for: the market's, or the stock's own last bar if Yahoo hasn't posted
+        # that day for it yet (then the next run tries again).
+        h['asof'], h['sv'] = min(day, h['d'][-1]), HVER
         save(hp(t), h)
         cached[t] = h
         mark()
@@ -390,8 +421,14 @@ def main():
             h = None
         if h:
             keep_hist(ref, h, min(lc, h['d'][-1]))
-    eff = min(lc, newest(ref)) if ref and cached.get(ref) else lc
-    htodo = [t for t in tickers if not cached[t]] + [t for t in tickers if cached[t] and cached[t].get('asof') != eff]
+    if ref and cached.get(ref):
+        eff = min(lc, newest(ref))
+    else:                                          # no SPY: the newest bar any cached stock has (else the calendar)
+        eff = min(lc, max((newest(t) for t in tickers if cached.get(t)), default=lc))
+    # Missing histories first, then those not refreshed for this close or written before HVER (one full pass).
+    # (A stock whose bar for eff isn't out yet, or that stopped trading, keeps asof below eff and is tried each run.)
+    htodo = [t for t in tickers if not cached[t]] + [t for t in tickers if cached[t] and (
+        cached[t].get('asof') != eff or cached[t].get('sv') != HVER)]
     hgot, hfail, hleft = refresh(htodo, history, lambda t, h: keep_hist(t, h, eff), deadline, 'history')
 
     # 3. Reported financials: refreshed weekly (they change quarterly), missing ones first.
@@ -399,8 +436,7 @@ def main():
     fp = lambda t: os.path.join(a.fcache, f'{t}.json')
     fcached = {}
     for t in tickers:
-        f = load(fp(t))
-        fcached[t] = f if isinstance(f, dict) and f.get('t') == t else None
+        fcached[t] = good_fund(load(fp(t)), t)
     ftodo = [t for t in tickers if not fcached[t]] + [t for t in tickers if fcached[t] and fcached[t].get('wk') != wk]
 
     def keep_fund(t, f):
@@ -411,7 +447,7 @@ def main():
             # Yahoo sent no market value this time: keep the last one for up to about four months (it is scaled to
             # today's price when published, so only share issues and buybacks since then make it drift).
             n = days_old(om[0])
-            if n is not None and 0 <= n <= 120:
+            if n is not None and 0 <= n <= MV_DAYS:
                 f['mcap'], f['mcapKept'] = om, True
                 f.pop('noMcap', None)
         save(fp(t), f)
@@ -490,7 +526,7 @@ def main():
                     f['sharesSplit'] = after
                     split.append(t)
             sh, mc, (dd, cc), p = f.get('shares'), f.get('mcap'), closes.get(t, ([], [])), px.get(t)
-            if mc and not 0 <= age(mc[0]) <= 120:
+            if mc and not 0 <= age(mc[0]) <= MV_DAYS:
                 mc = None                          # too old to say much about today's share count
             if mc and num(mc[1]) and dd and p and t not in pair:
                 k = max((i for i, d in enumerate(dd) if d <= mc[0]), default=None)
@@ -535,16 +571,19 @@ def main():
     sect = sect if isinstance(sect, dict) else {}
     ys = {}
     for t, f in fund.items():
-        e = sect.get(t)
-        sec = e.get('sector') if isinstance(e, dict) else None
-        sh = (f.get('shares') or [0, 0])[1] or 0
-        cap = f.get('cap') or (px.get(t) or 0) * (num(sh) or 0)
-        rev = num(f['rev'][-1][1]) if f.get('rev') else None
-        fcf, cash = num((f.get('fcfTTM') or [0, 0])[1]) or 0, num((f.get('cash') or [0, 0])[1]) or 0
-        if not f.get('cap') and rev and 0 < cap < 0.02 * rev and (fcf > cap or cash > 10 * cap):
+        try:
+            e = sect.get(t)
+            sec = e.get('sector') if isinstance(e, dict) else None
+            sh = (f.get('shares') or [0, 0])[1] or 0
+            cap = f.get('cap') or (px.get(t) or 0) * (num(sh) or 0)
+            rev = num(f['rev'][-1][1]) if f.get('rev') else None
+            fcf, cash = num((f.get('fcfTTM') or [0, 0])[1]) or 0, num((f.get('cash') or [0, 0])[1]) or 0
+            if not f.get('cap') and rev and 0 < cap < 0.02 * rev and (fcf > cap or cash > 10 * cap):
+                continue
+            if isinstance(sec, str) and cap > 0 and f.get('fcfTTM') and num(f['fcfTTM'][1]) is not None:
+                ys.setdefault(sec, []).append(f['fcfTTM'][1] / cap)
+        except Exception:  # noqa: BLE001  (one odd file is left out of the medians, not the run)
             continue
-        if isinstance(sec, str) and cap > 0 and f.get('fcfTTM') and num(f['fcfTTM'][1]) is not None:
-            ys.setdefault(sec, []).append(f['fcfTTM'][1] / cap)
     med = {k: [round(statistics.median(v), 5), len(v)] for k, v in ys.items() if len(v) >= 5}
     now = datetime.now(timezone.utc)
     save(f'{a.out}/data/quotes.json', {'at': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'last_close': eff, 'px': px, 't': tm,
