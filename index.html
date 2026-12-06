@@ -506,15 +506,26 @@ const QP = getJSON('data/quotes.json');
 async function hist(t) {
   const q = Q || await QP; if (q && Array.isArray(q.hist) && !q.hist.includes(t)) return null;     // not covered by the price job
   const day = (q && q.last_close) || '', key = day + '|' + t;                                       // a new day's history replaces the old
-  if (!(key in HIST)) HIST[key] = getJSON('data/hist/' + encodeURIComponent(t) + '.json?d=' + day).then(h => { if (h && Array.isArray(h.d)) return h; delete HIST[key]; return null; });
+  if (!(key in HIST)) HIST[key] = getJSON('data/hist/' + encodeURIComponent(t) + '.json?d=' + day).then(h => {
+    if (h && Array.isArray(h.d) && Array.isArray(h.c) && h.c.length === h.d.length) {
+      HFAIL.delete(t); if (t === 'SPY') MKTDAYS = h.d; return h;
+    }
+    delete HIST[key]; if (q) { HFAIL.add(t); retryLater(); } return null;   // covered but didn't load: say so, try again
+  });
   return HIST[key];
 }
 let QT = null;                                                    // the median last-trade time across all stocks
+const HFAIL = new Set(); let MKTDAYS = null;                       // histories that failed to load; SPY's trading days
+// One shared retry for anything that failed to load: after 20 s, then longer, up to every 10 minutes.
+let retryT = null, retryN = 0;
+function retryLater() { if (retryT) return; const d = Math.min(600, 20 * 2 ** Math.min(retryN++, 5)); retryT = setTimeout(() => { retryT = null; if (!Q) getJSON('data/quotes.json').then(useQuotes); renderMkt(); recompute(); HOLD.forEach((h, i) => holdInfo(i)); allocLater(); }, d * 1000); }
 const etDay = s => new Date(s * 1000).toLocaleDateString('en-CA', {timeZone: 'America/New_York'});   // YYYY-MM-DD in New York
 const weekdaysBack = (day, n) => { const d = new Date(day + 'T12:00:00Z'); while (n > 0) { d.setUTCDate(d.getUTCDate() - 1); if (d.getUTCDay() % 6) n--; } return d.toISOString().slice(0, 10); };
 // Halted or stopped trading: no trade for two whole weekdays before the market's latest one (a holiday or a stock that
 // hasn't traded yet this morning is not enough).
-const stale = t => Q && Q.t && fin(Q.t[t]) && QT !== null && etDay(Q.t[t]) < weekdaysBack(etDay(QT), 2);
+// Trading days come from SPY's history once it has loaded (so a holiday isn't counted), else weekdays.
+const daysBack = (day, n) => { if (MKTDAYS) { const pr = MKTDAYS.filter(d => d < day); if (pr.length >= n) return pr[pr.length - n]; } return weekdaysBack(day, n); };
+const stale = t => Q && Q.t && fin(Q.t[t]) && QT !== null && etDay(Q.t[t]) < daysBack(etDay(QT), 2);
 const tradedTxt = t => `last traded ${new Date(Q.t[t] * 1000).toLocaleDateString('en-US', {timeZone: 'America/New_York', month: 'short', day: 'numeric'})}`;
 const pxTime = t => Q && Q.t && fin(Q.t[t]) ? (stale(t) ? tradedTxt(t) : etTime(Q.t[t] * 1000)) : 'time unknown';
 const ttmTxt = f => f && f.ttmAnnual ? `in its last reported year (${String(f.fcfTTM[0]).slice(0, 4)})` : Date.now() - Date.parse(f.fcfTTM[0]) > 456 * 864e5 ? `in the 12 months to ${asOf(f.fcfTTM[0])} (the latest figure Yahoo has)` : 'over the last 12 months';
@@ -522,16 +533,16 @@ const rfTxt = () => Q && fin(Q.rf) && Q.rf > 0 ? `the 10-year Treasury yield of 
 const etTime = iso => { try { return new Date(iso).toLocaleString('en-US', {timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) + ' ET'; } catch { return iso; } };
 
 // ---------- reported financials (data/fund/<T>.json, weekly) and two years of daily moves: reality checks and the Market check tab
-const FUND = {}, RISK = {}; let fundRetry = 0;
+const FUND = {}, RISK = {};
 async function getFund(t) {
   const q = Q || await QP; if (!t) return null;
-  if (!q || !Array.isArray(q.fund)) return {failed: true};                 // the price files didn't load: unknown, not "none"
+  if (!q || !Array.isArray(q.fund)) { retryLater(); return {failed: true}; }   // the price files didn't load: unknown, not "none"
   if (!q.fund.includes(t)) return null;
   const key = (q.fweek || '') + '|' + t;
   if (!(key in FUND)) FUND[key] = getJSON('data/fund/' + encodeURIComponent(t) + '.json?w=' + (q.fweek || '')).then(f => {
     if (f && f.t) return f;
     delete FUND[key];                                             // try again on the next render
-    if (fundRetry++ < 3) setTimeout(() => { renderMkt(); recompute(); }, 20000 * fundRetry);
+    retryLater();
     return {failed: true};
   });
   return FUND[key];
@@ -550,7 +561,7 @@ function riskOf(t) {
     let beta = null;
     if (xy.length >= 120) { const mx = avg(xy.map(p => p[0])), my = avg(xy.map(p => p[1])); let cv = 0, vr = 0; for (const [x, y] of xy) { cv += (x - mx) * (y - my); vr += (x - mx) ** 2; } beta = vr > 0 ? cv / vr : null; }
     if (!m) delete RISK[key];                                     // SPY didn't load: work beta out again next time
-    return {beta, adj: fin(beta) ? 0.67 * beta + 0.33 : null, vol, dd, first: h.d[0]};
+    return {beta, adj: fin(beta) ? 0.67 * beta + 0.33 : null, vol, dd, first: h.d[0], noMarket: !m};
   });
   return RISK[key];
 }
@@ -573,6 +584,8 @@ const trackOf = (rg, fg) => rg ? Math.max(rg.g, fg ? Math.min(fg.g, rg.g + 0.1) 
 const trackTxt = (rg, fg) => rg || fg ? `Over ${(rg || fg).from}–${(rg || fg).to}${rg ? ` revenue grew <b>${pctS(rg.g)}</b> a year` : ''}${rg && fg ? ' and' : ''}${fg ? ` free cash flow ${pctS(fg.g)} a year` : ''}.` : '';
 const bigM = x => { if (!fin(x)) return '—'; const a = Math.abs(x), sg = x < 0 ? '−$' : '$'; return a >= 0.9995e12 ? sg + (a / 1e12).toFixed(2) + 'T' : a >= 0.9995e9 ? sg + (a / 1e9).toFixed(a >= 99.95e9 ? 0 : 1) + 'B' : a >= 1e6 ? sg + Math.round(a / 1e6).toLocaleString('en-US') + 'M' : sg + Math.round(a).toLocaleString('en-US'); };
 // How a stock or mix moves when the market moves 10%, from its beta
+// A split ratio as people say it: 8 is "8-for-1", 1.5 is "3-for-2", 0.1 is "1-for-10"
+const splitTxt = r => { for (let b = 1; b <= 10; b++) { const a = r * b; if (Math.abs(a - Math.round(a)) < 1e-6 && Math.round(a) > 0) return `${Math.round(a)}-for-${b}`; } return r >= 1 ? `${+r.toFixed(2)}-for-1` : `1-for-${+(1 / r).toFixed(2)}`; };
 const moveTxt = b => { const x = Math.round(b * 10); return x > 0 ? `about ${x}% the same way` : x < 0 ? `about ${-x}% the opposite way` : 'hardly at all'; };
 const fmtSh = x => (x / 1e6).toLocaleString('en-US', {maximumFractionDigits: 1}) + 'M';
 const asOf = d => { try { return new Date(d + 'T12:00:00').toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'}); } catch { return d; } };
@@ -682,29 +695,33 @@ function fromData(o) {
   if (o.unitNote) co.unitNote = String(o.unitNote).slice(0, 200);
   return co;
 }
-const saveDcfs = () => { try { localStorage.setItem(DKEY, JSON.stringify(cos.filter(c => !c.sample).map(c => toData(c)))); } catch {} };
+// Saving to the browser; if it refuses (private mode, storage full), say so once rather than lose work silently.
+let storeWarned = false;
+const store = (k, v) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); return true; } catch { if (!storeWarned) { storeWarned = true; setTimeout(() => toast("This browser isn't saving the page's data (private mode or full storage), so it will be gone after a reload."), 2800); } return false; } };
+const saveDcfs = () => store(DKEY, JSON.stringify(cos.filter(c => !c.sample).map(c => toData(c))));
 const b64e = str => btoa(String.fromCharCode(...new TextEncoder().encode(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const b64d = str => new TextDecoder().decode(Uint8Array.from(atob(str.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)));
 function importDcfs(hash) {
   let list; try { list = JSON.parse(b64d(hash.slice(5))); } catch { return false; }
   if (!Array.isArray(list)) return false;
-  const got = list.slice(0, 20).map(fromData).filter(c => c && ready(c));
-  if (!got.length) return false;
+  const parsed = list.slice(0, 20).map(fromData).filter(Boolean), got = parsed.filter(ready), unusable = parsed.length - got.length;
+  if (!got.length) { $('#msg').textContent = parsed.length ? "This link's DCF results are missing numbers they need, so nothing was opened." : "This link's DCF results couldn't be read (it may have been cut short when it was copied)."; return null; }
   got.forEach(c => { c.link = true; });
-  // Back up the visitor's own DCFs that the link replaces, merged by ticker with any earlier backup. DCFs that came from
-  // an earlier link are never backed up, so a second link can't overwrite the visitor's own with the first link's.
+  // Back up the visitor's own DCFs that the link replaces. DCFs that came from a link (even if edited since) are never
+  // backed up, and a ticker already in the backup keeps its first copy until restored or cleared, so a later link can't
+  // overwrite the visitor's own work with a shared copy.
   const tks = new Set(got.map(c => c.ticker)), mine = cos.filter(c => !c.sample && !c.link && c.ticker && tks.has(c.ticker));
   const shared = cos.filter(c => c.link && c.ticker && tks.has(c.ticker)).map(c => c.ticker);
   let prev = prevDcfs();
   if (mine.length) {
-    const mt = new Set(mine.map(c => c.ticker));
-    prev = prev.filter(c => !mt.has(c.ticker)).concat(mine);
-    try { localStorage.setItem(DKEY + '-prev', JSON.stringify(prev.map(c => toData(c)))); } catch {}
+    const pt = new Set(prev.map(c => c.ticker));
+    prev = prev.concat(mine.filter(c => !pt.has(c.ticker)));
+    if (!store(DKEY + '-prev', JSON.stringify(prev.map(c => toData(c))))) prev = prevDcfs();
   }
   const back = prev.filter(c => tks.has(c.ticker)).map(c => c.ticker);
   for (let i = cos.length - 1; i >= 0; i--) if (cos[i].sample || (cos[i].ticker && tks.has(cos[i].ticker))) cos.splice(i, 1);
   cos.push(...got); renderList(); recompute();
-  $('#msg').innerHTML = `Opened shared DCF results: ${esc(got.map(c => c.ticker || c.name).join(', '))}${list.length > 20 ? ` (the first 20 of the ${list.length} in the link)` : ''}.` + (back.length
+  $('#msg').innerHTML = `Opened shared DCF results: ${esc(got.map(c => c.ticker || c.name).join(', '))}${list.length > 20 ? ` (the first 20 of the ${list.length} in the link)` : ''}.` + (unusable ? ` ${unusable} more ${unusable > 1 ? 'were' : 'was'} missing numbers and left out.` : '') + (back.length
     ? ` They replace your own ${esc(back.join(', '))}. <button class="x" type="button" id="restoredcf" style="color:var(--amber)">Bring back mine</button>`
     : shared.length ? ` They replace the shared ${esc(shared.join(', '))} opened before.` : ' They are added to your list.');
   return true;
@@ -730,8 +747,9 @@ async function checkDcf(co, price) {
   if (f.failed) return {failed: true};
   const it = [], add = (lvl, name, txt, fix) => it.push({lvl, name, txt, fix});
   const sc = shareCount(f, price), rs = sc.rs, ttm0 = f.fcfTTM ? f.fcfTTM[1] : null, base = co.mode === 'series' ? co.series[0] : co.fcf0;
+  if (sc.off) { add('na', 'net debt', '<b>Net debt:</b> not checked (see shares).'); add('na', 'starting cash flow', '<b>Starting cash flow:</b> not checked (see shares).'); }
   if (sc.off) add('na', 'shares', `<b>Shares:</b> not checked. Yahoo's reported count (${fmtSh(sc.off)}) can't be right: ${sc.why}. It may count a different share class, so shares, net debt and cash flow aren't compared here.`);
-  const spl = (f.sharesSplit || []).map(([d, r]) => `${r >= 1 ? +r.toFixed(2) + '-for-1' : '1-for-' + +(1 / r).toFixed(2)} split on ${asOf(d)}`);
+  const spl = (f.sharesSplit || []).map(([d, r]) => `${splitTxt(r)} split on ${asOf(d)}`);
   const rsFrom = f.sharesFrom === 'mcap' ? ", worked out from Yahoo's market value because the reported count doesn't fit the share price" : spl.length ? `, adjusted for the ${spl.join(' and the ')}` : '';
   if (!sc.rs && !sc.off) add('na', 'shares', '<b>Shares:</b> not checked, because Yahoo has no share count for this company.');
   // DCFs keep shares and dollars in one unit (usually millions). The reported share count says which; the cash flow must agree.
@@ -770,7 +788,8 @@ async function checkDcf(co, price) {
     const d = co.wacc - mw.w, lvl = Math.abs(d) <= 0.01 ? 'ok' : Math.abs(d) <= 0.025 ? 'amb' : 'bad', alt = mw.w > co.tg + 0.005 ? dcf(co, mw.w, co.tg) : NaN;
     add(lvl, 'discount rate', `<b>Discount rate:</b> the DCF uses ${pct(co.wacc, 1)}. A standard estimate gives <b>${pct(mw.w, 1)}</b>. That blends what shareholders expect, ${pct(mw.ke, 1)} a year (${rfTxt()} plus a 5% market premium times ${mw.beta.toFixed(2)}, the stock's sensitivity to the market after the usual adjustment toward 1)${mw.wd >= 0.005 ? `, with about ${pct(mw.kd, 1)} after tax on the ${pct(mw.wd)} of the company funded by debt` : ''}.` +
       (lvl !== 'ok' && fin(alt) ? ` At ${pct(mw.w, 1)} the DCF would say ${money(alt, 2)} a share${d < 0 ? '; a lower rate makes a stock look more valuable' : ''}.` : ''));
-  } else if (fin(co.wacc) && !(rk && fin(rk.adj))) add('na', 'discount rate', '<b>Discount rate:</b> not checked, because the stock has less than six months of price history to measure its sensitivity to the market.');
+  } else if (fin(co.wacc) && !(rk && fin(rk.adj)) && (HFAIL.has(co.ticker) || (rk && rk.noMarket))) add('na', 'discount rate', `<b>Discount rate:</b> not checked right now, because ${rk && rk.noMarket ? "the market's price history (SPY)" : 'its price history'} didn't load; the page tries again.`);
+  else if (fin(co.wacc) && !(rk && fin(rk.adj))) add('na', 'discount rate', '<b>Discount rate:</b> not checked, because the stock has less than six months of price history to measure its sensitivity to the market.');
   else if (fin(co.wacc) && !cap) add('na', 'discount rate', "<b>Discount rate:</b> not checked, because the company's market value can't be worked out from Yahoo's numbers.");
   if (fin(co.tg)) {
     const t = co.tg, lvl = t > 0.045 ? 'bad' : t > 0.035 || t < 0 ? 'amb' : 'ok';
@@ -789,11 +808,11 @@ const CHK = {}, RCOPEN = {}; let chkSeq = 0;
 function checkHTML(co, c) {
   if (!c) return '';
   if (c.none) return `<p class="rc-none msg">No reported financials on file for ${esc(co.ticker)}, so its inputs can't be checked.</p>`;
-  if (c.failed) return `<p class="rc-none msg">The reported numbers for ${esc(co.ticker)} didn't load just now; the page tries again shortly.</p>`;
+  if (c.failed) return `<p class="rc-none msg">The reported numbers for ${esc(co.ticker)} didn't load just now; the page tries again in a moment.</p>`;
   const flags = c.items.filter(isFlag), red = c.items.some(x => x.lvl === 'bad'), open = RCOPEN[co.id] ?? red;
   const rank = {bad: 0, amb: 1, ok: 2, na: 3}, items = c.items.slice().sort((a, b) => rank[a.lvl] - rank[b.lvl]);
   const na = c.items.filter(unchecked).map(x => x.name);
-  const head = flags.length ? `<b class="${red ? 'down' : 'amb'}">${flags.length} thing${flags.length > 1 ? 's' : ''} to look at</b>` : na.length ? `<b class="up">nothing to look at</b> <span class="mut">(${esc(na.join(' and '))} not checked)</span>` : '<b class="up">the inputs line up with the reported numbers</b>';
+  const head = flags.length ? `<b class="${red ? 'down' : 'amb'}">${flags.length} thing${flags.length > 1 ? 's' : ''} to look at</b>${na.length ? ` <span class="mut">(${esc(na.join(', '))} not checked)</span>` : ''}` : na.length ? `<b class="up">nothing to look at</b> <span class="mut">(${esc(na.join(', '))} not checked)</span>` : '<b class="up">the inputs line up with the reported numbers</b>';
   return `<details class="rc" data-co="${co.id}"${open ? ' open' : ''}><summary>Reality check: ${head}</summary><ul>${items.map(x => `<li><span class="dot ${x.lvl}"></span><span>${x.txt}${x.fix ? ` <button class="fix" type="button" data-fix="${x.fix.k}" data-co="${co.id}" data-v="${+x.fix.v.toPrecision(8)}">${esc(x.fix.label)}</button>` : ''}</span></li>`).join('')}</ul></details>`;
 }
 function fillChecks() {
@@ -866,9 +885,10 @@ function renderOdds() {
 let HOLD = [];
 try { HOLD = (JSON.parse(localStorage.getItem('dcflab-hold') || '[]') || []).filter(h => h && typeof h.t === 'string').map(h => ({t: h.t, usd: fin(h.usd) ? h.usd : null})); } catch { HOLD = []; }
 let HOLD_LINK = false; try { HOLD_LINK = localStorage.getItem('dcflab-hold-link') === '1'; } catch {}
-const saveHold = (link = false) => { HOLD_LINK = link; try { localStorage.setItem('dcflab-hold', JSON.stringify(HOLD.map(h => ({t: h.t, usd: h.usd})))); localStorage.setItem('dcflab-hold-link', link ? '1' : '0'); } catch {} };
+// link: the list came from a shared plan. Editing amounts keeps that; adding stocks or clearing makes it the visitor's own.
+const saveHold = (link = HOLD_LINK) => { HOLD_LINK = link; store('dcflab-hold', JSON.stringify(HOLD.map(h => ({t: h.t, usd: h.usd})))); store('dcflab-hold-link', link ? '1' : '0'); };
 // Dollar amounts typed in a box: "5000", "$5,000", "5k", "1.5m"; under $1 or not a number reads as blank
-const dollars = s => { const m = /^\s*\$?\s*(\d[\d,]*\.?\d*|\.\d+)\s*([kKmM])?\s*$/.exec(String(s ?? '')); const v = m ? parseFloat(m[1].replace(/,/g, '')) * (m[2] ? (/k/i.test(m[2]) ? 1e3 : 1e6) : 1) : null; return fin(v) && v >= 1 && v < 1e12 ? v : null; };
+const dollars = s => { const m = /^\s*\$?\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.?\d*|\.\d+)\s*([kKmM])?\s*$/.exec(String(s ?? '')); const v = m ? parseFloat(m[1].replace(/,/g, '')) * (m[2] ? (/k/i.test(m[2]) ? 1e3 : 1e6) : 1) : null; return fin(v) && v >= 1 && v < 1e12 ? v : null; };
 const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
 const mv = (C, w) => C.map(r => dot(r, w));
 const pct = (x, d = 0) => fin(x) ? (x < 0 ? '−' : '') + Math.abs(x * 100).toFixed(d) + '%' : '—';
@@ -990,11 +1010,14 @@ async function computeAlloc() {
   let ok = sv.use; const gone2 = [...gone, ...short, ...sv.dropped];
   if (ok.length < 2) { sw.innerHTML = `<p class="empty">${gone2.length ? `Not enough price history for ${esc(gone2.join(', '))}. ` : ''}Add at least two stocks that have price data to see how they move together.</p>`; st.innerHTML = ''; return; }
   let maps = ok.map(x => new Map(x.d.d.map((d, i) => [d, x.d.c[i]]))), dates = ok[0].d.d.filter(d => maps.every(m => m.has(d)));
-  // A price that never moved over the window has no swing to share out: leave it out rather than divide by zero.
-  const still = ok.filter((x, i) => dates.length && dates.every(d => maps[i].get(d) === maps[i].get(dates[0]))).map(x => x.h.t);
+  // A price that barely moved (under 1% a year: halted, or a placeholder) has no real swing to share out: leave it out,
+  // then measure the window again without it.
+  const swing = m => { const r = []; for (let i = 1; i < dates.length; i++) r.push(Math.log(m.get(dates[i]) / m.get(dates[i - 1]))); const a = avg(r); return r.length > 1 ? Math.sqrt(r.reduce((t, x) => t + (x - a) ** 2, 0) / (r.length - 1) * 252) : 0; };
+  const still = ok.filter((x, i) => !(swing(maps[i]) >= 0.01)).map(x => x.h.t);
   if (still.length) {
-    gone2.push(...still); const keep = ok.map(x => !still.includes(x.h.t)); ok = ok.filter((_, i) => keep[i]); maps = maps.filter((_, i) => keep[i]);
-    if (ok.length < 2) { sw.innerHTML = `<p class="empty">Not enough price movement for ${esc(gone2.join(', '))}. Add at least two stocks that have price data to see how they move together.</p>`; st.innerHTML = ''; return; }
+    const keep = ok.map(x => !still.includes(x.h.t)); ok = ok.filter((_, i) => keep[i]); maps = maps.filter((_, i) => keep[i]);
+    if (ok.length < 2) { sw.innerHTML = `<p class="empty">${esc(still.join(', '))} barely moved in price${gone2.length ? `, and ${esc(gone2.join(', '))} ${gone2.length > 1 ? 'have' : 'has'} too little price history` : ''}. Add at least two stocks that have price data to see how they move together.</p>`; st.innerHTML = ''; return; }
+    dates = ok[0].d.d.filter(d => maps.every(m => m.has(d)));
   }
   if (dates.length < 120) { sw.innerHTML = '<p class="empty">These stocks share fewer than 120 trading days of history, too few to compare.</p>'; st.innerHTML = ''; return; }
   const R = maps.map(m => dates.slice(1).map((d, i) => Math.log(m.get(d) / m.get(dates[i])))), n = R.length, T = R[0].length;
@@ -1013,11 +1036,11 @@ async function computeAlloc() {
     : `The closest pair, <b>${esc(tick[top.i])}</b> and <b>${esc(tick[top.j])}</b>, ${word(top.c)} (${top.c.toFixed(2)}), so the money is well spread.`;
   sw.innerHTML = `<p class="say">${lead}</p><p class="vs">${pairTxt}</p><div class="key"><span><i style="background:#5a5a5a"></i>Share of the money</span><span><i style="background:var(--amber)"></i>Share of the swings</span></div>` +
     rc.map((r, i) => ({i, r})).sort((a, b) => b.r - a.r).map(({i, r}) => `<div class="two"><span class="tk" style="font-size:15px">${esc(tick[i])}</span><div class="bars"><i class="m" style="width:${(w[i] * 100).toFixed(1)}%"></i><i class="s" style="width:${(Math.max(r, 0) * 100).toFixed(1)}%"></i></div><span class="num">${pct(w[i])} money · <b>${pct(r)}</b> swings</span></div>`).join('') +
-    `<p class="msg">From ${T.toLocaleString('en-US')} trading days, ${esc(dates[1])} to ${esc(dates[dates.length - 1])}.${gone2.length ? ` Left out (no or too little price history): ${esc(gone2.join(', '))}.` : ''}</p>`;
+    `<p class="msg">From ${T.toLocaleString('en-US')} trading days, ${esc(dates[1])} to ${esc(dates[dates.length - 1])}.${gone2.length ? ` Left out (no or too little price history): ${esc(gone2.join(', '))}.` : ''}${still.length ? ` Left out (no real price movement): ${esc(still.join(', '))}.` : ''}</p>`;
   const e = erc(C), ev = Math.sqrt(dot(e, mv(C, e))), emx = Math.max(...e);
-  const calmer = ev < Math.sqrt(pv) - 0.005, leftOut = gone2.length ? ` It splits the ${money(usd)} in stocks with enough price history; ${esc(gone2.join(', '))} ${gone2.length > 1 ? 'are' : 'is'} left out.` : '';
+  const outT = [...gone2, ...still], calmer = ev < Math.sqrt(pv) - 0.005, leftOut = outT.length ? ` It splits the ${money(usd)} in the stocks it can measure; ${esc(outT.join(', '))} ${outT.length > 1 ? 'are' : 'is'} left out.` : '';
   st.innerHTML = `<p class="say">${calmer ? `Give every stock the same share of the swings and the group would swing about <b>±${pct(ev)}</b> a year, against ±${pct(Math.sqrt(pv))} now.`
-    : `Giving every stock the same share of the swings would not make this group steadier: about <b>±${pct(ev)}</b> a year, against ±${pct(Math.sqrt(pv))} now, because most of the money already sits in its calmer stocks. Here is that even split anyway.`}${leftOut}</p>` +
+    : `Giving every stock the same share of the swings would not make this group steadier: about <b>±${pct(ev)}</b> a year, against ±${pct(Math.sqrt(pv))} now. Here is that even split anyway.`}${leftOut}</p>` +
     e.map((x, i) => ({i, x})).sort((a, b) => b.x - a.x).map(({i, x}) => { const d = x * usd, p = live(tick[i]); return `<div class="srow"><span class="tk" style="font-size:15px">${esc(tick[i])}</span><div class="sb"><i style="width:${(x / emx * 100).toFixed(1)}%"></i></div><span class="d">${money(d)}</span><span class="s">${pct(x)}${p ? ' · ' + Math.floor(d / p).toLocaleString('en-US') + ' sh' : ''}</span></div>`; }).join('') +
     `<p class="why">In this split calmer stocks get more money than jumpy ones, so no single stock drives the swings. It ignores which stocks look cheap: check the Odds tab for that.</p><div class="btns"><button class="btn" id="copyalloc" type="button">Copy this</button></div>`;
   st.dataset.copy = [`Holdings, ${money(usd)}: group swings about ±${pct(Math.sqrt(pv))} a year (2 years of daily prices).`,
@@ -1074,11 +1097,10 @@ $('#msg').addEventListener('click', e => {
   if (back.length) { try { localStorage.removeItem(DKEY + '-prev'); } catch {} }
   $('#msg').textContent = back.length ? `Your own ${back.map(c => c.ticker).join(', ')} ${back.length > 1 ? 'are' : 'is'} back.` : 'Nothing to bring back.';
 });
-$('#clear').addEventListener('click', () => { cos.length = 0; $('#msg').textContent = ''; renderList(); recompute(); });
+$('#clear').addEventListener('click', () => { cos.length = 0; store(DKEY + '-prev', null); $('#msg').textContent = ''; renderList(); recompute(); });
 $('#list').addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (!b) return; e.preventDefault(); const i = cos.findIndex(c => c.id === b.dataset.rm); if (i >= 0) cos.splice(i, 1); renderList(); recompute(); });
 $('#list').addEventListener('input', e => {
   const el = e.target, co = cos.find(c => c.id === el.dataset.co); if (!co) return; const k = el.dataset.k;
-  delete co.link;                                                 // edited here, so it is the visitor's own now
   if (k === 'ticker') { co.ticker = el.value.trim().toUpperCase().replace(/\./g, '-').slice(0, 8); later(); return; }
   let v = toNum(el.value); if (v !== null && isRate(k) && !/%\s*$/.test(el.value)) v /= 100;   // toNum already read "9%" as 0.09
   if (k === 'netDebt') delete co.ndOther;
@@ -1091,7 +1113,7 @@ $('#vals').addEventListener('click', e => {
   const fx = e.target.closest('[data-fix]');
   if (fx) {
     const co = cos.find(c => c.id === fx.dataset.co), v = +fx.dataset.v; if (!co || !fin(v)) return;
-    co[fx.dataset.fix] = v; co.adj = true; delete co.unitNote; delete co.link; renderList(); recompute();
+    co[fx.dataset.fix] = v; co.adj = true; delete co.unitNote; renderList(); recompute();
     toast(fx.dataset.fix === 'shares' ? `${tk(co)} now uses the reported share count.` : `${tk(co)} now uses the reported net debt.`); return;
   }
   if (e.target.closest('#sharedcf')) {
@@ -1117,19 +1139,21 @@ $('#fromdcf').addEventListener('click', () => {
   const have = new Set(HOLD.map(h => h.t)), real = cos.filter(c => !c.sample && c.ticker), add = real.map(c => c.ticker).filter(t => !have.has(t));
   HOLD = HOLD.filter(h => h.t || h.usd); add.forEach(t => HOLD.push({t, usd: null}));
   if (!add.length) toast(real.length ? 'Those stocks are already in the list.' : cos.length ? 'The example companies are made up, so they have no prices. Add real DCFs on the Odds tab first.' : 'Add DCFs on the Odds tab first.');
-  saveHold(); holdHTML(); allocLater();
+  saveHold(add.length ? false : HOLD_LINK); holdHTML(); allocLater();
 });
-$('#clearhold').addEventListener('click', () => { HOLD = []; saveHold(); holdHTML(); allocLater(); });
+$('#clearhold').addEventListener('click', () => { HOLD = []; saveHold(false); store('dcflab-hold-prev', null); $('#planmsg').hidden = true; holdHTML(); allocLater(); });
 // "BA 5000", "GE: $2,000", "LDOS 3k", "2000 GE": one stock per line (or separated by ";" or ", " before a ticker)
 function parseList(text) {
-  const out = [], bad = [], part = [], AMT = String.raw`\$?\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?|\.\d+)([kKmM])?(?![A-Za-z0-9]|[.,]\d)`, TK = String.raw`\$?([A-Za-z][A-Za-z0-9.\-]{0,7})`;
+  const out = [], bad = [], part = [], AMT = String.raw`\$?\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)([kKmM])?(?![A-Za-z0-9]|[.,]\d)`, TK = String.raw`\$?([A-Za-z][A-Za-z0-9.\-]{0,7})`;
+  const STOP = new Set(['USD', 'AND', 'THE', 'FOR', 'OF', 'IN', 'TO', 'AT', 'X', 'BUY', 'SELL', 'SHARES', 'DOLLARS', 'TOTAL']);   // words, not tickers
   const val = (a, u) => parseFloat(a.replace(/,/g, '')) * (u ? (/k/i.test(u) ? 1e3 : 1e6) : 1);
   for (const piece of text.split(/\n|;/)) {
     const ln = piece.trim(); if (!ln) continue;
     const before = out.length; let m, rest = ln;
     // ticker then amount ("BA 5000, GE $2,000") or amount then ticker ("5000 BA"); "3k" and "1.5m" only when attached
-    const fwd = new RegExp(String.raw`(?:^|[^A-Za-z0-9.\-])` + TK + String.raw`[\s:=]*` + AMT, 'g'), back = new RegExp('^' + AMT + String.raw`[\s:=]+` + TK + '$');
-    const take = (t, v, raw) => { if (v >= 1) out.push({t: t.toUpperCase().replace(/\./g, '-'), usd: Math.round(v)}); else rest += ' ' + raw; };
+    // a ticker starts a word (not after "(": "(x2)" is a note) and is set off from its amount by a space, ":" , "=" or "$"
+    const fwd = new RegExp(String.raw`(?:^|[^A-Za-z0-9(])` + TK + String.raw`(?:[\s:=]+|(?=\$))` + AMT, 'g'), back = new RegExp('^' + AMT + String.raw`[\s:=]+` + TK + '$');
+    const take = (t, v, raw) => { const T = t.toUpperCase().replace(/\./g, '-'); if (v >= 1 && v < 1e12 && !STOP.has(T)) out.push({t: T, usd: Math.round(v)}); else rest += ' ' + raw; };
     if ((m = back.exec(ln))) { take(m[3], val(m[1], m[2]), 'x'); if (out.length > before) rest = ''; }
     else while ((m = fwd.exec(ln))) { take(m[1], val(m[2], m[3]), 'x'); rest = rest.replace(m[0], ''); }
     const left = /[A-Za-z0-9]/.test(rest.replace(/\b(and|usd|dollars?)\b/gi, ''));
@@ -1144,8 +1168,12 @@ $('#pasteadd').addEventListener('click', () => {
   HOLD = HOLD.filter(h => h.t || h.usd);
   const sum = new Map(); for (const it of out) sum.set(it.t, (sum.get(it.t) || 0) + it.usd);   // the same stock twice in one paste adds up
   let added = 0, updated = 0;
-  for (const [t, usd] of sum) { const ex = HOLD.find(h => h.t === t); if (ex) { ex.usd = usd; updated++; } else { HOLD.push({t, usd}); added++; } }
-  saveHold(); holdHTML(); allocLater(); $('#pastetext').value = ''; $('#pastebox').hidden = true;
+  for (const [t, usd] of sum) {
+    const ex = HOLD.find(h => h.t === t);
+    if (ex) { ex.usd = usd; HOLD = HOLD.filter(h => h === ex || h.t !== t); updated++; }   // a stock on two rows becomes one row
+    else { HOLD.push({t, usd}); added++; }
+  }
+  saveHold(false); holdHTML(); allocLater(); $('#pastetext').value = ''; $('#pastebox').hidden = true;
   const q = a => a.slice(0, 2).map(x => `"${x.length > 30 ? x.slice(0, 29) + '…' : x}"`).join(', ') + (a.length > 2 ? ` and ${a.length - 2} more` : '');
   const did = [added ? `Added ${added} stock${added > 1 ? 's' : ''}` : '', updated ? `${added ? 'updated' : 'Updated'} ${updated} already in the list to the pasted amount${updated > 1 ? 's' : ''}` : ''].filter(Boolean).join('; ');
   toast(`${did}.` + (part.length ? ` Only partly read: ${q(part)}; check those rows.` : '') + (bad.length ? ` Couldn't read: ${q(bad)}.` : ''));
@@ -1153,19 +1181,20 @@ $('#pasteadd').addEventListener('click', () => {
 const planHash = () => '#plan=' + HOLD.filter(h => h.t && h.usd > 0).map(h => `${h.t}:${Math.round(h.usd)}`).join(',');
 function importPlan(hash) {
   let raw; try { raw = decodeURIComponent(hash.slice(6)); } catch { return false; }
-  const items = raw.split(',').map(x => x.split(':')).filter(p => /^[A-Z0-9-]{1,8}$/.test(p[0] || '') && Number.isFinite(+p[1]) && +p[1] >= 1 && +p[1] < 1e12).slice(0, 40).map(([t, d]) => ({t, usd: +d}));
+  const all = raw.split(',').map(x => x.split(':')).filter(p => /^[A-Z0-9-]{1,8}$/.test(p[0] || '') && Number.isFinite(+p[1]) && +p[1] >= 1 && +p[1] < 1e12), items = all.slice(0, 40).map(([t, d]) => ({t, usd: +d}));
   if (!items.length) return false;
   const mine = HOLD.filter(h => h.t || h.usd).map(h => ({t: h.t, usd: h.usd})), same = JSON.stringify(mine) === JSON.stringify(items);
   // Back up the visitor's own list, never a list that itself came from an earlier link.
-  if (mine.length && !same && !HOLD_LINK) { try { localStorage.setItem('dcflab-hold-prev', JSON.stringify(mine)); } catch {} }
+  let had = null; try { had = localStorage.getItem('dcflab-hold-prev'); } catch {}
+  if (mine.length && !same && !HOLD_LINK && !had) store('dcflab-hold-prev', JSON.stringify(mine));   // the first backup is kept
   let prev = []; try { prev = JSON.parse(localStorage.getItem('dcflab-hold-prev') || '[]'); } catch {}
   const canBack = Array.isArray(prev) && prev.length > 0 && JSON.stringify(prev) !== JSON.stringify(items);
   HOLD = items; saveHold(true); holdHTML(); allocLater();
   const msg = $('#planmsg'); msg.hidden = false;
-  msg.innerHTML = `Opened a shared plan: ${items.length} stock${items.length > 1 ? 's' : ''}, ${money(items.reduce((a, h) => a + h.usd, 0))}.` + (canBack ? ' <button class="x" type="button" id="restore" style="color:var(--amber)">Bring back my own list</button>' : '');
+  msg.innerHTML = `Opened a shared plan: ${items.length} stock${items.length > 1 ? 's' : ''}, ${money(items.reduce((a, h) => a + h.usd, 0))}${all.length > 40 ? ` (the first 40 of the ${all.length} in the link)` : ''}.` + (canBack ? ' <button class="x" type="button" id="restore" style="color:var(--amber)">Bring back my own list</button>' : '');
   return true;
 }
-$('#share').addEventListener('click', () => copyText(location.origin + location.pathname + planHash()));
+$('#share').addEventListener('click', () => { copyText(location.origin + location.pathname + planHash()); const n = HOLD.filter(h => h.t && h.usd > 0).length; if (n > 40) setTimeout(() => toast(`A plan link opens with its first 40 stocks; the other ${n - 40} won't come through.`), 1800); });
 $('#planmsg').addEventListener('click', e => {
   if (!e.target.closest('#restore')) return;
   try { HOLD = (JSON.parse(localStorage.getItem('dcflab-hold-prev') || '[]') || []).filter(h => h && typeof h.t === 'string').map(h => ({t: h.t, usd: fin(h.usd) ? h.usd : null})); } catch { HOLD = []; }
@@ -1221,17 +1250,18 @@ function mktCard({t, f, rk, hn}) {
       cp.push(`price assumes ${pi.over ? '60%+' : pi.under ? '< −30%' : pctS(g)} FCF growth a year for 10 years${ref !== null ? ` (track record ${pctS(ref)})` : ''}`);
     }
   }
+  else if (f && f.fcfTTM && f.fcfTTM[1] > 0 && cap && (HFAIL.has(t) || (rk && rk.noMarket))) lines.push(`<b>Growth priced in:</b> not worked out right now: ${rk && rk.noMarket ? "the market's price history (SPY)" : 'its price history'} didn't load; the page tries again.`);
   else if (f && f.fcfTTM && f.fcfTTM[1] > 0 && cap && !stale(t)) lines.push('<b>Growth priced in:</b> not worked out yet: it needs about six months of trading history to estimate the return shareholders expect.');
   if (rk) {
     const full = !(Q && Q.last_close && rk.first) || Date.parse(Q.last_close) - Date.parse(rk.first) > 700 * 864e5;
     lines.push(`<b>The ride:</b> a typical year swings about <b>±${pct(rk.vol)}</b>${fin(rk.beta) ? `; when the market moves 10%, it tends to move ${moveTxt(rk.beta)}` : ''}. Its worst drop ${full ? 'in the last two years' : `since its price history starts (${asOf(rk.first)})`} was <b>${pct(rk.dd)}</b>.`);
     cp.push(`swings ±${pct(rk.vol)} a year, worst drop ${full ? 'over 2 years' : 'since ' + rk.first} ${pct(rk.dd)}`);
   }
-  if (!rk && (p !== null || f)) lines.push(hn ? `<b>The ride:</b> not worked out yet: only ${hn} day${hn > 1 ? 's' : ''} of price history so far.` : '<b>The ride:</b> no price history on file.');
+  if (!rk && (p !== null || f)) lines.push(HFAIL.has(t) ? "<b>The ride:</b> the price history didn't load just now; the page tries again." : hn ? `<b>The ride:</b> not worked out yet: only ${hn} day${hn > 1 ? 's' : ''} of price history so far.` : '<b>The ride:</b> no price history on file.');
   if (failed) lines.push('<span class="mut">The reported numbers didn\'t load just now; the page tries again shortly.</span>');
   else if (!f) lines.push('<span class="mut">No reported financials on file for this one (funds have none).</span>');
   MCOPY[t] = cp.join('; ');
-  const meta = [sec, p !== null ? `${money(p, 2)} (${pxTime(t)})` : null, cap ? `worth ${f && f.capApprox ? 'about ' : ''}${bigM(cap)}${fromCount ? ` (from the ${asOf(f.shares[0])} share count${f.sharesSplit ? `, adjusted for the ${f.sharesSplit.map(([d]) => asOf(d)).join(' and ')} split` : ''})` : ''}` : null, f && f.fx ? `reports in ${Object.keys(f.fx).join(' and ')}, converted to dollars at today's rate` : null].filter(Boolean).map(esc).join(' · ');
+  const meta = [sec, p !== null ? `${money(p, 2)} (${pxTime(t)})` : null, cap ? `worth ${f && f.capApprox ? 'about ' : ''}${bigM(cap)}${fromCount ? ` (from the ${asOf(f.shares[0])} share count${f.sharesSplit ? `, adjusted for the ${f.sharesSplit.map(([d, r]) => `${splitTxt(r)} split on ${asOf(d)}`).join(' and the ')}` : ''})` : ''}` : null, f && f.fx ? `reports in ${Object.keys(f.fx).join(' and ')}, converted to dollars at today's rate` : null].filter(Boolean).map(esc).join(' · ');
   if (p !== null && stale(t)) lines.unshift(`<span class="warn">No trades since ${esc(tradedTxt(t).slice(12))}: the stock may have stopped trading, so these numbers may be out of date.</span>`);
   return `<div class="vrow"><div class="odds"><span class="big ${bigc}">${esc(big)}</span><span class="of">${big === '—' ? '' : 'growth a year priced in'}</span></div>
     <div class="body"><div class="vt"><span class="tk">${esc(t)}</span><span class="nm">${esc(name)}</span>${vt ? `<span class="verdict ${vc}">${vt}</span>` : ''}</div>
@@ -1265,7 +1295,7 @@ document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () =>
 function route(top) {
   const h = location.hash;
   if (h.startsWith('#plan=')) { if (!importPlan(h)) { const m = $('#planmsg'); m.hidden = false; m.textContent = "This plan link couldn't be read (it may have been cut short when it was copied)."; } show('alloc', top); }
-  else if (h.startsWith('#dcf=')) { if (!importDcfs(h)) $('#msg').textContent = "This link's DCF results couldn't be read (it may have been cut short when it was copied)."; show('odds', top); }
+  else if (h.startsWith('#dcf=')) { if (importDcfs(h) === false) $('#msg').textContent = "This link's DCF results couldn't be read (it may have been cut short when it was copied)."; show('odds', top); }
   else show(h.slice(1), top);
 }
 window.addEventListener('hashchange', () => route(true));
@@ -1278,7 +1308,13 @@ QP.then(q => { useQuotes(q); pxLine(); });
 setInterval(() => { pxLine(); if (document.visibilityState === 'visible') getJSON('data/quotes.json').then(useQuotes); }, 10 * 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Q && Date.now() - Date.parse(Q.at) > 40 * 60 * 1000) getJSON('data/quotes.json').then(useQuotes); });
 try { const saved = JSON.parse(localStorage.getItem(DKEY) || '[]'); if (Array.isArray(saved)) for (const o of saved) { const co = fromData(o); if (co) cos.push(co); } } catch {}
-if (cos.length) $('#msg').textContent = `Your DCFs from last time are here: ${cos.map(c => c.ticker || c.name).join(', ')}. Start over clears them.`;
+if (cos.length) {
+  const linked = cos.filter(c => c.link).map(c => c.ticker), backT = prevDcfs().map(c => c.ticker).filter(t => linked.includes(t));
+  $('#msg').innerHTML = esc(`Your DCFs from last time are here: ${cos.map(c => c.ticker || c.name).join(', ')}. Start over clears them.`) + (backT.length
+    ? ` ${esc(backT.join(', '))} ${backT.length > 1 ? 'are' : 'is'} a shared copy. <button class="x" type="button" id="restoredcf" style="color:var(--amber)">Bring back mine</button>` : '');
+}
+{ let hp = null; try { hp = JSON.parse(localStorage.getItem('dcflab-hold-prev') || 'null'); } catch {}
+  if (HOLD_LINK && Array.isArray(hp) && hp.length) { const m = $('#planmsg'); m.hidden = false; m.innerHTML = 'This list came from a shared plan. <button class="x" type="button" id="restore" style="color:var(--amber)">Bring back my own list</button>'; } }
 renderList(); recompute(); holdHTML(); computeAlloc(); pxLine(); renderMkt(); roPast.observe($('#past-fig')); route(false);
 }
 </script>
