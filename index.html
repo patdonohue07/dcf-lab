@@ -486,6 +486,15 @@ const trackTxt = (rg, fg) => rg || fg ? `Over ${(rg || fg).from}–${(rg || fg).
 const bigM = x => { if (!fin(x)) return '—'; const a = Math.abs(x), sg = x < 0 ? '−$' : '$'; return a >= 1e12 ? sg + (a / 1e12).toFixed(2) + 'T' : a >= 1e9 ? sg + (a / 1e9).toFixed(a >= 1e11 ? 0 : 1) + 'B' : a >= 1e6 ? sg + Math.round(a / 1e6).toLocaleString('en-US') + 'M' : sg + Math.round(a).toLocaleString('en-US'); };
 const fmtSh = x => (x / 1e6).toLocaleString('en-US', {maximumFractionDigits: 1}) + 'M';
 const asOf = d => { try { return new Date(d + 'T12:00:00').toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'}); } catch { return d; } };
+// Yahoo's reported share count, and how far to trust it. The price job checks it against Yahoo's market value when that
+// arrives (sharesChecked). Without one, a count worth under 2% of a year's revenue at today's price can't be right (no
+// listed company is worth that little; Berkshire's count is in Class A shares), so it is not used at all.
+function shareCount(f, p) {
+  const rs = f && f.shares && f.shares[1] > 0 ? f.shares[1] : null, rev = f && f.rev && f.rev.length ? f.rev[f.rev.length - 1][1] : null;
+  if (!rs) return {rs: null};
+  if (!(f.cap > 0) && p > 0 && rev > 0 && p * rs < 0.02 * rev) return {rs: null, off: rs, rev};
+  return {rs, checked: !!f.sharesChecked};
+}
 
 // ---------- the DCF and the 5,000 runs
 function flows(co, shift) {
@@ -543,11 +552,11 @@ function runs(co) {
   return {co, price, isLive: lp !== null, p10: q(0.1), p90: q(0.9), up: up / N, base: dcf(co, co.wacc, co.tg), imp: implied(co, price)};
 }
 function recompute() { RES = cos.filter(ready).map(runs).sort((a, b) => b.up - a.up); renderOdds(); saveDcfs(); }
-const DKEY = 'dcflab-dcfs', FKEYS = ['ticker', 'name', 'file', 'price', 'shares', 'netDebt', 'mode', 'fcf0', 'growth', 'gLabels', 'series', 'periods', 'wacc', 'tg', 'gSd', 'tgSd', 'gBear', 'gBull', 'modelValue', 'unitNote', 'ndOther', 'adj'];
+const DKEY = 'dcflab-dcfs', FKEYS = ['ticker', 'name', 'file', 'price', 'shares', 'netDebt', 'mode', 'fcf0', 'growth', 'gLabels', 'series', 'periods', 'wacc', 'tg', 'gSd', 'tgSd', 'gBear', 'gBull', 'modelValue', 'unitNote', 'ndOther', 'adj', 'link'];
 const r6 = x => fin(x) ? +x.toPrecision(6) : x;
 function toData(co, short) {
   const o = {};
-  for (const k of FKEYS) { if (short && (k === 'file' || k === 'unitNote')) continue; const v = co[k]; if (v === null || v === undefined || v === '') continue; o[k] = Array.isArray(v) ? v.map(r6) : r6(v); }
+  for (const k of FKEYS) { if (short && (k === 'file' || k === 'unitNote' || k === 'link')) continue; const v = co[k]; if (v === null || v === undefined || v === '') continue; o[k] = Array.isArray(v) ? v.map(r6) : r6(v); }
   return o;
 }
 function fromData(o) {
@@ -557,6 +566,7 @@ function fromData(o) {
   co.name = String(o.name || '').slice(0, 80); co.file = String(o.file || '').slice(0, 120);
   for (const k of ['price', 'shares', 'netDebt', 'fcf0', 'wacc', 'tg', 'gSd', 'tgSd', 'gBear', 'gBull', 'modelValue', 'ndOther']) co[k] = num(o[k]);
   if (o.adj === true) co.adj = true;
+  if (o.link === true) co.link = true;                            // opened from a shared link, not the visitor's own
   co.mode = o.mode === 'series' ? 'series' : 'growth';
   co.growth = arr(o.growth, 15).map(num); if (!co.growth.length) co.growth = [null, null, null, null, null];
   co.series = arr(o.series, 15).map(num); co.periods = arr(o.periods, 15).map(num);
@@ -573,14 +583,27 @@ function importDcfs(hash) {
   if (!Array.isArray(list)) return false;
   const got = list.slice(0, 20).map(fromData).filter(c => c && ready(c));
   if (!got.length) return false;
-  const tks = new Set(got.map(c => c.ticker)), mine = cos.filter(c => !c.sample && c.ticker && tks.has(c.ticker));
-  if (mine.length) { try { localStorage.setItem(DKEY + '-prev', JSON.stringify(mine.map(c => toData(c)))); } catch {} }
+  got.forEach(c => { c.link = true; });
+  // Back up the visitor's own DCFs that the link replaces, merged by ticker with any earlier backup. DCFs that came from
+  // an earlier link are never backed up, so a second link can't overwrite the visitor's own with the first link's.
+  const tks = new Set(got.map(c => c.ticker)), mine = cos.filter(c => !c.sample && !c.link && c.ticker && tks.has(c.ticker));
+  const shared = cos.filter(c => c.link && c.ticker && tks.has(c.ticker)).map(c => c.ticker);
+  let prev = prevDcfs();
+  if (mine.length) {
+    const mt = new Set(mine.map(c => c.ticker));
+    prev = prev.filter(c => !mt.has(c.ticker)).concat(mine);
+    try { localStorage.setItem(DKEY + '-prev', JSON.stringify(prev.map(c => toData(c)))); } catch {}
+  }
+  const back = prev.filter(c => tks.has(c.ticker)).map(c => c.ticker);
   for (let i = cos.length - 1; i >= 0; i--) if (cos[i].sample || (cos[i].ticker && tks.has(cos[i].ticker))) cos.splice(i, 1);
   cos.push(...got); renderList(); recompute();
-  $('#msg').innerHTML = `Opened shared DCF results: ${esc(got.map(c => c.ticker || c.name).join(', '))}.` + (mine.length
-    ? ` They replace your own ${esc(mine.map(c => c.ticker).join(', '))}. <button class="x" type="button" id="restoredcf" style="color:var(--amber)">Bring back mine</button>` : ' They are added to your list.');
+  $('#msg').innerHTML = `Opened shared DCF results: ${esc(got.map(c => c.ticker || c.name).join(', '))}.` + (back.length
+    ? ` They replace your own ${esc(back.join(', '))}. <button class="x" type="button" id="restoredcf" style="color:var(--amber)">Bring back mine</button>`
+    : shared.length ? ` They replace the shared ${esc(shared.join(', '))} opened before.` : ' They are added to your list.');
   return true;
 }
+// The visitor's own DCFs that shared links replaced (see importDcfs), as DCF objects.
+function prevDcfs() { try { const a = JSON.parse(localStorage.getItem(DKEY + '-prev') || '[]'); return Array.isArray(a) ? a.map(fromData).filter(c => c && c.ticker) : []; } catch { return []; } }
 let tm; const later = () => { clearTimeout(tm); tm = setTimeout(recompute, 220); };
 
 // ---------- reality check: the DCF's inputs against reported numbers and a market-based discount rate
@@ -598,7 +621,8 @@ async function checkDcf(co, price) {
   const [f, rk] = await Promise.all([getFund(co.ticker), riskOf(co.ticker)]);
   if (!f) return {none: true};
   const it = [], add = (lvl, name, txt, fix) => it.push({lvl, name, txt, fix});
-  const rs = f.shares && f.shares[1] > 0 ? f.shares[1] : null, ttm0 = f.fcfTTM ? f.fcfTTM[1] : null, base = co.mode === 'series' ? co.series[0] : co.fcf0;
+  const sc = shareCount(f, price), rs = sc.rs, ttm0 = f.fcfTTM ? f.fcfTTM[1] : null, base = co.mode === 'series' ? co.series[0] : co.fcf0;
+  if (sc.off) add('na', 'shares', `<b>Shares:</b> not checked. Yahoo's reported count (${fmtSh(sc.off)}) can't be right for a company with ${bigM(sc.rev)} of yearly revenue (it may count a different share class), so shares, net debt and cash flow aren't compared here.`);
   const rsFrom = f.sharesFrom === 'mcap' ? ", worked out from Yahoo's market value because the reported count doesn't fit the share price" : '';
   // DCFs keep shares and dollars in one unit (usually millions). The reported share count says which; the cash flow must agree.
   const k = rs && co.shares > 0 ? Math.log(rs / co.shares) / Math.log(1000) : NaN;
@@ -606,10 +630,11 @@ async function checkDcf(co, price) {
   if (u && fin(base) && base > 0 && ttm0 > 0 && Math.abs(Math.log(base * u / ttm0)) > Math.log(30)) u = null;
   if (rs && !u) add('bad', 'units', `<b>Units:</b> the DCF's share count (${co.shares.toLocaleString('en-US')}) and its dollar amounts don't line up with the reported ${fmtSh(rs)} shares${ttm0 > 0 ? ` and ${bigM(ttm0)} of yearly free cash flow` : ''} in one unit, so shares, net debt and cash flow can't be checked. Shares and dollars should both be in millions (or both in thousands).`);
   if (rs && u) {
-    const r = co.shares * u / rs - 1, lvl = Math.abs(r) <= 0.03 ? 'ok' : Math.abs(r) <= 0.1 ? 'amb' : 'bad';
+    // An unchecked count may be the wrong one (Yahoo's was twice the real one for WAT), so a big gap is only 'look at'.
+    const r = co.shares * u / rs - 1, lvl = Math.abs(r) <= 0.03 ? 'ok' : Math.abs(r) <= 0.1 || !sc.checked ? 'amb' : 'bad';
     add(lvl, 'shares', lvl === 'ok' ? `<b>Shares</b> match the latest report (${fmtSh(rs)}, ${asOf(f.shares[0])}${rsFrom}).`
-      : `<b>Shares:</b> the DCF uses ${fmtSh(co.shares * u)}; the latest report (${asOf(f.shares[0])}${rsFrom}) shows ${fmtSh(rs)}. ${r > 0 ? 'More shares lower' : 'Fewer shares raise'} the value of each one.${lvl === 'amb' ? ' Counts that include options run a little higher, so a small gap can be fine.' : ''}`,
-      lvl === 'ok' ? null : {k: 'shares', v: rs / u, label: 'Use the reported count'});
+      : `<b>Shares:</b> the DCF uses ${fmtSh(co.shares * u)}; the latest report (${asOf(f.shares[0])}${rsFrom}) shows ${fmtSh(rs)}. ${r > 0 ? 'More shares lower' : 'Fewer shares raise'} the value of each one.${lvl === 'amb' ? ' Counts that include options run a little higher, so a small gap can be fine.' : ''}${sc.checked ? '' : " Yahoo's market value didn't load this week, so this count couldn't be checked against the share price: confirm it in the company's latest filing before changing the DCF."}`,
+      lvl === 'ok' || !sc.checked ? null : {k: 'shares', v: rs / u, label: 'Use the reported count'});
   }
   if (u && f.debt && f.cash && price > 0 && rs) {
     const oth = fin(co.ndOther) && co.ndOther > 0 ? co.ndOther * u : 0, rn = f.debt[1] - f.cash[1] + oth, dn = co.netDebt * u;
@@ -635,6 +660,7 @@ async function checkDcf(co, price) {
     add(lvl, 'discount rate', `<b>Discount rate:</b> the DCF uses ${pct(co.wacc, 1)}. A standard estimate gives <b>${pct(mw.w, 1)}</b>. That blends what shareholders expect, ${pct(mw.ke, 1)} a year (${rfTxt()} plus a 5% market premium times ${mw.beta.toFixed(2)}, the stock's sensitivity to the market after the usual adjustment toward 1)${mw.wd >= 0.005 ? `, with about ${pct(mw.kd, 1)} after tax on the ${pct(mw.wd)} of the company funded by debt` : ''}.` +
       (lvl !== 'ok' && fin(alt) ? ` At ${pct(mw.w, 1)} the DCF would say ${money(alt, 2)} a share${d < 0 ? '; a lower rate makes a stock look more valuable' : ''}.` : ''));
   } else if (fin(co.wacc) && !(rk && fin(rk.adj))) add('na', 'discount rate', '<b>Discount rate:</b> not checked, because the stock has less than six months of price history to measure its sensitivity to the market.');
+  else if (fin(co.wacc) && !cap) add('na', 'discount rate', "<b>Discount rate:</b> not checked, because the company's market value can't be worked out from Yahoo's numbers.");
   if (fin(co.tg)) {
     const t = co.tg, lvl = t > 0.045 ? 'bad' : t > 0.035 || t < 0 ? 'amb' : 'ok';
     add(lvl, 'long-term growth', t > 0.035 ? `<b>Long-term growth:</b> ${pct(t, 1)} a year forever is above the usual 2–3%, roughly the economy's long-run pace.`
@@ -647,14 +673,15 @@ async function checkDcf(co, price) {
   if (f.fx) add('na', 'currency', `<b>Currency:</b> the company reports in ${Object.keys(f.fx).join(' and ')}; its figures here were converted to dollars at today's rate, so a DCF kept in ${Object.keys(f.fx)[0]} will show gaps of a few percent.`);
   return {items: it};
 }
-const isFlag = x => x.lvl === 'amb' || x.lvl === 'bad';
+const isFlag = x => x.lvl === 'amb' || x.lvl === 'bad', unchecked = x => x.lvl === 'na' && x.name !== 'currency';   // the currency line is only a note
 const CHK = {}, RCOPEN = {}; let chkSeq = 0;
 function checkHTML(co, c) {
   if (!c) return '';
   if (c.none) return `<p class="rc-none msg">No reported financials on file for ${esc(co.ticker)}, so its inputs can't be checked.</p>`;
   const flags = c.items.filter(isFlag), red = c.items.some(x => x.lvl === 'bad'), open = RCOPEN[co.id] ?? red;
   const rank = {bad: 0, amb: 1, ok: 2, na: 3}, items = c.items.slice().sort((a, b) => rank[a.lvl] - rank[b.lvl]);
-  const head = flags.length ? `<b class="${red ? 'down' : 'amb'}">${flags.length} thing${flags.length > 1 ? 's' : ''} to look at</b>` : '<b class="up">the inputs line up with the reported numbers</b>';
+  const na = c.items.filter(unchecked).map(x => x.name);
+  const head = flags.length ? `<b class="${red ? 'down' : 'amb'}">${flags.length} thing${flags.length > 1 ? 's' : ''} to look at</b>` : na.length ? `<b class="up">nothing to look at</b> <span class="mut">(${esc(na.join(' and '))} not checked)</span>` : '<b class="up">the inputs line up with the reported numbers</b>';
   return `<details class="rc" data-co="${co.id}"${open ? ' open' : ''}><summary>Reality check: ${head}</summary><ul>${items.map(x => `<li><span class="dot ${x.lvl}"></span><span>${x.txt}${x.fix ? ` <button class="fix" type="button" data-fix="${x.fix.k}" data-co="${co.id}" data-v="${+x.fix.v.toPrecision(8)}">${esc(x.fix.label)}</button>` : ''}</span></li>`).join('')}</ul></details>`;
 }
 function fillChecks() {
@@ -911,15 +938,17 @@ $('#manual').addEventListener('click', () => { const co = blank(); co.name = 'Ty
 $('#example').addEventListener('click', example);
 $('#msg').addEventListener('click', e => {
   if (!e.target.closest('#restoredcf')) return;
-  let back = []; try { back = (JSON.parse(localStorage.getItem(DKEY + '-prev') || '[]') || []).map(fromData).filter(Boolean); } catch {}
-  const tks = new Set(back.map(c => c.ticker));
+  const back = prevDcfs(), tks = new Set(back.map(c => c.ticker));
   for (let i = cos.length - 1; i >= 0; i--) if (cos[i].ticker && tks.has(cos[i].ticker)) cos.splice(i, 1);
-  cos.push(...back); renderList(); recompute(); $('#msg').textContent = back.length ? `Your own ${back.map(c => c.ticker).join(', ')} ${back.length > 1 ? 'are' : 'is'} back.` : 'Nothing to bring back.';
+  cos.push(...back); renderList(); recompute();                  // saved again with the list, so the backup can go
+  if (back.length) { try { localStorage.removeItem(DKEY + '-prev'); } catch {} }
+  $('#msg').textContent = back.length ? `Your own ${back.map(c => c.ticker).join(', ')} ${back.length > 1 ? 'are' : 'is'} back.` : 'Nothing to bring back.';
 });
 $('#clear').addEventListener('click', () => { cos.length = 0; $('#msg').textContent = ''; renderList(); recompute(); });
 $('#list').addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (!b) return; e.preventDefault(); const i = cos.findIndex(c => c.id === b.dataset.rm); if (i >= 0) cos.splice(i, 1); renderList(); recompute(); });
 $('#list').addEventListener('input', e => {
   const el = e.target, co = cos.find(c => c.id === el.dataset.co); if (!co) return; const k = el.dataset.k;
+  delete co.link;                                                 // edited here, so it is the visitor's own now
   if (k === 'ticker') { co.ticker = el.value.trim().toUpperCase().replace(/\./g, '-').slice(0, 8); later(); return; }
   let v = toNum(el.value); if (v !== null && isRate(k)) v /= 100;
   if (k === 'netDebt') delete co.ndOther;
@@ -932,7 +961,7 @@ $('#vals').addEventListener('click', e => {
   const fx = e.target.closest('[data-fix]');
   if (fx) {
     const co = cos.find(c => c.id === fx.dataset.co), v = +fx.dataset.v; if (!co || !fin(v)) return;
-    co[fx.dataset.fix] = v; co.adj = true; delete co.unitNote; renderList(); recompute();
+    co[fx.dataset.fix] = v; co.adj = true; delete co.unitNote; delete co.link; renderList(); recompute();
     toast(fx.dataset.fix === 'shares' ? `${tk(co)} now uses the reported share count.` : `${tk(co)} now uses the reported net debt.`); return;
   }
   if (e.target.closest('#sharedcf')) {
@@ -941,7 +970,7 @@ $('#vals').addEventListener('click', e => {
     copyText(location.origin + location.pathname + '#dcf=' + b64e(JSON.stringify(real.map(c => toData(c, true))))); return;
   }
   if (!e.target.closest('#copy') || !RES.length) return;
-  copyText(['Odds each stock is worth more than today\'s price (DCF Lab, 5,000 runs per DCF):', ...RES.map(s => `${tk(s.co)}: ${tens(s.up).toLowerCase()} in 10 runs above today's ${money(s.price, 2)}. DCF says ${money(s.base, 2)}; most runs ${money(s.p10)}–${money(s.p90)}. ${verdict(s.up)[0]}.${s.imp && fin(s.imp.g) ? ` Today's price assumes about ${pctS(s.imp.g)} cash-flow growth a year (DCF forecast ${fin(s.imp.model) ? pctS(s.imp.model) : 'n/a'}).` : ''}${(c => c && c.items ? ` Reality check: ${c.items.some(isFlag) ? 'look at ' + c.items.filter(isFlag).map(x => x.name).join(', ') : 'inputs line up with reported numbers'}.` : '')(CHK[s.co.id])}`)].join('\n'));
+  copyText(['Odds each stock is worth more than today\'s price (DCF Lab, 5,000 runs per DCF):', ...RES.map(s => `${tk(s.co)}: ${tens(s.up).toLowerCase()} in 10 runs above today's ${money(s.price, 2)}. DCF says ${money(s.base, 2)}; most runs ${money(s.p10)}–${money(s.p90)}. ${verdict(s.up)[0]}.${s.imp && fin(s.imp.g) ? ` Today's price assumes about ${pctS(s.imp.g)} cash-flow growth a year (DCF forecast ${fin(s.imp.model) ? pctS(s.imp.model) : 'n/a'}).` : ''}${(c => c && c.items ? ` Reality check: ${c.items.some(isFlag) ? 'look at ' + c.items.filter(isFlag).map(x => x.name).join(', ') : c.items.some(unchecked) ? 'nothing flagged; not checked: ' + c.items.filter(unchecked).map(x => x.name).join(', ') : 'inputs line up with reported numbers'}.` : '')(CHK[s.co.id])}`)].join('\n'));
 });
 $('#hold').addEventListener('input', e => {
   const el = e.target, i = +el.dataset.h; if (!HOLD[i]) return;
@@ -1018,8 +1047,9 @@ const MCOPY = {};
 function mktCard({t, f, rk}) {
   const p = live(t), s = SECT[t], name = (s && s.name) || (Q && Q.names && Q.names[t]) || t, sec = s && s.sector, rm = `<button class="x" type="button" data-mrm="${esc(t)}" aria-label="Remove ${esc(t)}">Remove</button>`;
   if (p === null && !f && !rk) return `<div class="vrow"><div class="odds"><span class="big" style="color:var(--faint)">—</span></div><div class="body"><div class="vt"><span class="tk">${esc(t)}</span>${rm}</div><p class="vs"><span class="warn">No data for ${esc(t)}.</span> Check the spelling. A US stock outside the Russell 1000 has to be added to the price list first.</p></div></div>`;
-  const rs = f && f.shares && f.shares[1] > 0 ? f.shares[1] : null, cap = f && f.cap > 0 ? f.cap : p && rs ? p * rs : null, lines = [], cp = [t];
+  const sc = shareCount(f, p), fromCount = !(f && f.cap > 0) && p !== null && !!sc.rs, cap = f && f.cap > 0 ? f.cap : fromCount ? p * sc.rs : null, lines = [], cp = [t];
   const noFcf = sec === 'Financials' || sec === 'Real Estate';
+  if (sc.off) lines.push(`<b>Market value:</b> can't be worked out. Yahoo's reported share count (${fmtSh(sc.off)}) can't be right for a company with ${bigM(sc.rev)} of yearly revenue (it may count a different share class)${noFcf ? '' : ', so the cash return and growth priced in are left out'}.`);
   let big = '—', bigc = '', vt = '', vc = '';
   if (f && f.fcfTTM && cap && !noFcf) {
     const y = f.fcfTTM[1] / cap, md = Q && Q.sect && sec ? Q.sect[sec] : null;
@@ -1055,7 +1085,7 @@ function mktCard({t, f, rk}) {
   }
   if (!f) lines.push('<span class="mut">No reported financials on file for this one (funds have none).</span>');
   MCOPY[t] = cp.join('; ');
-  const meta = [sec, p !== null ? `${money(p, 2)} (${pxTime(t)})` : null, cap ? `worth ${f && f.capApprox ? 'about ' : ''}${bigM(cap)}` : null, f && f.fx ? `reports in ${Object.keys(f.fx).join(' and ')}, converted to dollars at today's rate` : null].filter(Boolean).map(esc).join(' · ');
+  const meta = [sec, p !== null ? `${money(p, 2)} (${pxTime(t)})` : null, cap ? `worth ${f && f.capApprox ? 'about ' : ''}${bigM(cap)}${fromCount ? ` (from the ${asOf(f.shares[0])} share count)` : ''}` : null, f && f.fx ? `reports in ${Object.keys(f.fx).join(' and ')}, converted to dollars at today's rate` : null].filter(Boolean).map(esc).join(' · ');
   if (p !== null && stale(t)) lines.unshift(`<span class="warn">No trades since ${esc(tradedTxt(t).slice(12))}: the stock may have stopped trading, so these numbers may be out of date.</span>`);
   return `<div class="vrow"><div class="odds"><span class="big ${bigc}">${esc(big)}</span><span class="of">${big === '—' ? '' : 'growth a year priced in'}</span></div>
     <div class="body"><div class="vt"><span class="tk">${esc(t)}</span><span class="nm">${esc(name)}</span>${vt ? `<span class="verdict ${vc}">${vt}</span>` : ''}</div>

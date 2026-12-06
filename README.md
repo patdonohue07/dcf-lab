@@ -36,6 +36,9 @@ The job also cleans up a few things in Yahoo's data:
 - Financials reported in other currencies are converted to dollars at the current exchange rate.
 - A share count that doesn't fit Yahoo's own market value (a split, new shares, or Berkshire's Class A units) is rebuilt from
   that market value.
+- Yahoo sometimes sends no market value (on Dec 6, 2026 it sent none to GitHub's server). The last one is then kept for up
+  to four months. Without any, the page says when a value comes from the reported share count, leaves out a count that
+  can't be right, and doesn't offer that count as a one-click fix. `quotes.json` → `mv` counts how many arrived.
 - Zero-volume placeholder days, and the thin first days of a new listing, are left out of the price history.
 - A sudden much shorter history (a stock that stopped trading) doesn't replace the cached one.
 

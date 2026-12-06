@@ -122,24 +122,53 @@ MONEY = ['fcf', 'fcfTTM', 'rev', 'debt', 'cash', 'int']      # points carry a th
 NOCUR = ('quarterlyOrdinarySharesNumber', 'annualDilutedAverageShares', 'trailingMarketCap')   # counts, or already in USD
 
 
-def fundamentals(t):
-    """Reported financials from Yahoo's fundamentals timeseries: [date, value] pairs, newest last."""
-    j = get(f'{BASE}/ws/fundamentals-timeseries/v1/finance/timeseries/{t}?symbol={t}&type={",".join(FTYPES)}'
+MC = {'tries': 5, 'retried': 0}   # retries of the market value on its own when Yahoo leaves it out (see fundamentals)
+
+
+def timeseries(t, types):
+    """Yahoo's fundamentals timeseries for t: {type: [(date, value[, currency]), ...] oldest first}, and the types it
+    answered for (with or without data points). None if the reply is unusable."""
+    j = get(f'{BASE}/ws/fundamentals-timeseries/v1/finance/timeseries/{t}?symbol={t}&type={",".join(types)}'
             f'&period1=1420070400&period2={int(time.time()) + 86400}')
-    got = {}
+    got, seen = {}, set()
     try:
         for r in (j['timeseries']['result'] or []):
             k = ((r.get('meta') or {}).get('type') or [None])[0]
+            if not k:
+                continue
+            seen.add(k)
             pts = []
-            for v in (r.get(k) or []) if k else []:
+            for v in r.get(k) or []:
                 raw = ((v or {}).get('reportedValue') or {}).get('raw')
                 if v and v.get('asOfDate') and isinstance(raw, (int, float)):
                     c = v.get('currencyCode') or 'USD'
                     pts.append((v['asOfDate'], raw) if c == 'USD' or k in NOCUR else (v['asOfDate'], raw, c))
-            if k and pts:
+            if pts:
                 got[k] = sorted(pts)
     except (TypeError, KeyError, AttributeError):
         return None
+    return got, seen
+
+
+def fundamentals(t):
+    """Reported financials from Yahoo's fundamentals timeseries: [date, value] pairs, newest last."""
+    res = timeseries(t, FTYPES)
+    if res is None:
+        return None
+    got, seen = res
+    if not (got.get('annualFreeCashFlow') or got.get('trailingFreeCashFlow')):
+        return None                                # no financials at all (SPY and XLI are funds)
+    if not got.get('trailingMarketCap') and MC['tries'] > 0:
+        # On Dec 6, 2026 Yahoo left the market value out of every reply to GitHub's server (but not to a Mac).
+        # Ask for it on its own; after five misses in a row, stop asking for the rest of this run.
+        again = timeseries(t, ['trailingMarketCap'])
+        if again and again[0].get('trailingMarketCap'):
+            got['trailingMarketCap'], MC['tries'] = again[0]['trailingMarketCap'], 5
+            MC['retried'] += 1
+        else:
+            MC['tries'] -= 1
+            if again:
+                seen |= again[1]
     # The newest point across the series given (a quarterly series can stop while the annual one goes on)
     last = lambda *ks: max((list(got[k][-1]) for k in ks if got.get(k)), key=lambda p: p[0], default=None)
     ttm, ann = last('trailingFreeCashFlow'), last('annualFreeCashFlow')
@@ -150,6 +179,8 @@ def fundamentals(t):
            'int': last('trailingInterestExpense', 'annualInterestExpense'), 'mcap': last('trailingMarketCap')}
     if out['fcfTTM'] and out['fcfTTM'] is ann:
         out['ttmAnnual'] = True                    # no trailing-12-month figure: this is the last fiscal year's
+    if not out['mcap']:                            # for the run summary: did Yahoo answer for it at all?
+        out['noMcap'] = 'empty' if 'trailingMarketCap' in seen else 'absent'
     return out if out['fcfTTM'] or out['fcf'] else None
 
 
@@ -252,6 +283,16 @@ def main():
 
     def keep_fund(t, f):
         f['wk'] = wk
+        old = fcached.get(t) or {}
+        if not f.get('mcap') and old.get('mcap'):
+            # Yahoo sent no market value this time: keep the last one for up to about four months (it is scaled to
+            # today's price when published, so only share issues and buybacks since then make it drift).
+            try:
+                age = (datetime.now(ET).date() - datetime.fromisoformat(old['mcap'][0]).date()).days
+            except (TypeError, ValueError, IndexError):
+                age = None
+            if age is not None and age <= 120:
+                f['mcap'], f['mcapKept'] = old['mcap'], True
         save(fp(t), f)
         fcached[t] = f
         mark()
@@ -303,16 +344,19 @@ def main():
             c0 = cc[k] if k is not None else None
             if c0:
                 f['cap'] = round(mc[1] * p / c0)   # the whole company, every share class, at today's price
+                if sh and sh[1]:
+                    f['sharesChecked'] = True      # the page may offer the reported count as a one-click fix
                 # A count more than 20% off Yahoo's market value is stale (a split, or shares issued since the report)
                 # or in other units (Berkshire's counts Class A shares): rebuild it in the quoted share class.
                 if sh and sh[1] and t not in pair and not 1 / 1.2 <= mc[1] / (c0 * sh[1]) <= 1.2:
                     f['shares'], f['sharesFrom'] = [mc[0], round(mc[1] / c0)], 'mcap'
                     refit.append(t)
-        if t in pair and f.get('cap') and sh and sh[1]:
+        if t in pair and sh and sh[1]:
             # A company with share classes is worth between (cheapest class x all shares) and (dearest class x all shares).
-            # Yahoo's market value outside that range is wrong (it was for FOX), so use the middle of the range instead.
+            # Yahoo's market value outside that range is wrong (it was for FOX), and without one the classes would each
+            # show a different value for the same company, so use the middle of the range instead.
             vals = [px[m] * sh[1] for m in pair[t] if px.get(m)]
-            if vals and not min(vals) * 0.98 <= f['cap'] <= max(vals) * 1.02:
+            if vals and not (f.get('cap') and min(vals) * 0.98 <= f['cap'] <= max(vals) * 1.02):
                 f['cap'], f['capApprox'] = round(sum(vals) / len(vals)), True
         save(f'{a.out}/data/fund/{t}.json', f)
         fund[t] = f
@@ -320,21 +364,32 @@ def main():
         print('share counts rebuilt from market value:', ' '.join(refit))
     if nofx:
         print('left out, no exchange rate:', ' '.join(nofx))
+    mv = {'have': sum(1 for f in fund.values() if f.get('mcap')), 'kept': sum(1 for f in fund.values() if f.get('mcapKept')),
+          'retried': MC['retried'], 'absent': sum(1 for f in fund.values() if f.get('noMcap') == 'absent'),
+          'empty': sum(1 for f in fund.values() if f.get('noMcap') == 'empty'), 'of': len(fund)}
+    if fund and mv['have'] < len(fund) // 2:
+        print(f'WARNING: Yahoo sent market values for only {mv["have"]} of {len(fund)} companies, so most share counts '
+              f'were not checked: {json.dumps(mv)}')
 
     # Sector medians of free-cash-flow yield (last 12 months' free cash flow / market value) for context on the page.
+    # Without a market value, price x reported shares stands in, unless it is under 2% of a year's revenue: no listed
+    # company is worth that little, so the count must be in other units (Berkshire's counts Class A shares).
     sect = load(a.sectors) or {}
     ys = {}
     for t, f in fund.items():
         sec = (sect.get(t) or {}).get('sector')
         cap = f.get('cap') or (px.get(t) or 0) * ((f.get('shares') or [0, 0])[1] or 0)
+        rev = f['rev'][-1][1] if f.get('rev') else 0
+        if not f.get('cap') and rev > 0 and cap < 0.02 * rev:
+            continue
         if sec and cap > 0 and f.get('fcfTTM'):
             ys.setdefault(sec, []).append(f['fcfTTM'][1] / cap)
     med = {k: [round(statistics.median(v), 5), len(v)] for k, v in ys.items() if len(v) >= 5}
     now = datetime.now(timezone.utc)
     save(f'{a.out}/data/quotes.json', {'at': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'last_close': lc, 'px': px, 't': tm,
                                        'hist': have, 'names': names, 'fund': sorted(fund), 'fweek': wk, 'rf': rf,
-                                       'rfAt': rf_at, 'sect': med})
-    print('dcflab ' + json.dumps({'tickers': len(tickers), 'quotes': len(px), 'rf': rf,
+                                       'rfAt': rf_at, 'sect': med, 'mv': mv})
+    print('dcflab ' + json.dumps({'tickers': len(tickers), 'quotes': len(px), 'rf': rf, 'market_values': mv,
                                   'history': f'fetched {hgot}, failed {hfail}, left {hleft}', 'with_history': len(have),
                                   'financials': f'fetched {fgot}, failed {ffail}, left {fleft}', 'with_financials': len(fund),
                                   'last_close': lc}))
