@@ -23,19 +23,28 @@ saved only in the visitor's own browser.
 ## How the prices stay fresh
 
 `.github/workflows/prices.yml` runs `scripts/fetch_prices.py` on GitHub about every 30 minutes on weekdays (at :17 and :47 past
-the hour, about 8 AM to 5:45 PM ET in winter, an hour later in summer). GitHub's scheduler sometimes skips runs, so every tab
+the hour, 8:17 AM to 5:47 PM ET in winter, an hour later in summer). GitHub's scheduler sometimes skips runs, so every tab
 shows when its prices are from and warns when they are more than an hour and a half old during the trading day.
 
-Each run first fetches current prices for every ticker in `tickers.txt` from Yahoo Finance, and the 10-year Treasury yield. Then,
-within a 12-minute budget, it brings each stock's two years of daily adjusted closes up to the latest close (after 4:15 PM ET)
-and refreshes each company's reported free cash flow, revenue, debt, cash, shares, interest and market value once a week.
-Anything left over carries on in the next run, so a slow or throttled day never holds up the prices. It then republishes the
+Each run first fetches current prices for every ticker in `tickers.txt` from Yahoo Finance, and the 10-year Treasury yield
+(it stops after three refused batches, so a Yahoo outage ends the run in about a minute and the site keeps its last version).
+Then, within a 12-minute budget counted from the start of the run, it brings each stock's two years of daily adjusted closes up
+to the market's latest close and refreshes each company's reported free cash flow, revenue, debt, cash, shares, interest and
+market value once a week. The latest close is the newest day in SPY's history, so a holiday or a bar Yahoo posts late doesn't
+mislabel the data; every history is refreshed once that day appears. Anything left over carries on in the next run, so a slow
+or throttled day never holds up the prices. It then republishes the
 site to GitHub Pages. No computer needs to be on. A push to `main` or **Actions → prices → Run workflow** publishes right away.
 
 The job also cleans up a few things in Yahoo's data:
-- Financials reported in other currencies are converted to dollars at the current exchange rate.
-- A share count that doesn't fit Yahoo's own market value (a split, new shares, or Berkshire's Class A units) is rebuilt from
-  that market value.
+- Financials reported in other currencies are converted to dollars at the current exchange rate. A rate that doesn't come
+  back keeps its last good value for up to 30 days, and a price that doesn't come back keeps its last value and time (the page
+  shows how old it is).
+- A share count reported before a stock split is adjusted for the split (SanDisk's 8-for-1 on Nov 20, 2026), using the split
+  dates in Yahoo's price history.
+- A share count that doesn't fit Yahoo's own market value (new shares, or Berkshire's Class A units) is rebuilt from that market
+  value. A market value more than four months old isn't used.
+- Share classes of one company (FOX and FOXA) get one shared value. They count as one company only when their financials match
+  too: Yahoo gave the spin-off Vylor its parent Corteva's share count.
 - Yahoo sometimes sends no market value (on Dec 6, 2026 it sent none to GitHub's server). The last one is then kept for up
   to four months. Without any, the page says when a value comes from the reported share count, leaves out a count that
   can't be right, and doesn't offer that count as a one-click fix. `quotes.json` → `mv` counts how many arrived.
@@ -63,6 +72,8 @@ press **Enable workflow** or **Run workflow**. (Pull before pushing from a compu
 ## Files
 
 - `index.html`: the page (plain HTML and JavaScript; the Excel reader loads from cdnjs).
+- `.github/workflows/prices.yml`: the schedule that runs the price job and publishes the site; `keepalive.yml`: the monthly commit
+  that stops GitHub pausing it.
 - `scripts/fetch_prices.py`: the price job (Python standard library only).
 - `tickers.txt`: the tickers the job covers. `sectors.json`: names and industries (S&P 500) or sectors (the rest of the Russell 1000).
 - Prices come from Yahoo Finance and are for research and discussion only, not investment advice.
