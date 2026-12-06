@@ -372,15 +372,18 @@ def main():
               f'were not checked: {json.dumps(mv)}')
 
     # Sector medians of free-cash-flow yield (last 12 months' free cash flow / market value) for context on the page.
-    # Without a market value, price x reported shares stands in, unless it is under 2% of a year's revenue: no listed
-    # company is worth that little, so the count must be in other units (Berkshire's counts Class A shares).
+    # Without a market value, price x reported shares stands in, unless the count can't be right: the company would be
+    # worth under 2% of a year's revenue and also less than one year's free cash flow or a tenth of its cash (Berkshire's
+    # counts Class A shares). Revenue alone isn't enough: Bullish books gross crypto sales and is worth about 1% of them.
+    # The page applies the same test (shareCount in index.html).
     sect = load(a.sectors) or {}
     ys = {}
     for t, f in fund.items():
         sec = (sect.get(t) or {}).get('sector')
         cap = f.get('cap') or (px.get(t) or 0) * ((f.get('shares') or [0, 0])[1] or 0)
         rev = f['rev'][-1][1] if f.get('rev') else 0
-        if not f.get('cap') and rev > 0 and cap < 0.02 * rev:
+        fcf, cash = ((f.get('fcfTTM') or [0, 0])[1] or 0), ((f.get('cash') or [0, 0])[1] or 0)
+        if not f.get('cap') and 0 < cap < 0.02 * rev and (fcf > cap or cash > 10 * cap):
             continue
         if sec and cap > 0 and f.get('fcfTTM'):
             ys.setdefault(sec, []).append(f['fcfTTM'][1] / cap)

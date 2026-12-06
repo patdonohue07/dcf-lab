@@ -487,12 +487,18 @@ const bigM = x => { if (!fin(x)) return '—'; const a = Math.abs(x), sg = x < 0
 const fmtSh = x => (x / 1e6).toLocaleString('en-US', {maximumFractionDigits: 1}) + 'M';
 const asOf = d => { try { return new Date(d + 'T12:00:00').toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'}); } catch { return d; } };
 // Yahoo's reported share count, and how far to trust it. The price job checks it against Yahoo's market value when that
-// arrives (sharesChecked). Without one, a count worth under 2% of a year's revenue at today's price can't be right (no
-// listed company is worth that little; Berkshire's count is in Class A shares), so it is not used at all.
+// arrives (sharesChecked). Without one, a count can't be right when at today's price the company would be worth under 2%
+// of a year's revenue and also less than one year's free cash flow, or under a tenth of its cash (Berkshire's count is in
+// Class A shares: 0.2% of revenue, 1/28 of its cash flow). Revenue alone isn't enough: Bullish books gross crypto sales as
+// revenue and is really worth about 1% of it. Such a count is not used at all. The price job applies the same test.
 function shareCount(f, p) {
   const rs = f && f.shares && f.shares[1] > 0 ? f.shares[1] : null, rev = f && f.rev && f.rev.length ? f.rev[f.rev.length - 1][1] : null;
   if (!rs) return {rs: null};
-  if (!(f.cap > 0) && p > 0 && rev > 0 && p * rs < 0.02 * rev) return {rs: null, off: rs, rev};
+  const v = p > 0 ? p * rs : null, fcf = f.fcfTTM ? f.fcfTTM[1] : null, cash = f.cash ? f.cash[1] : null;
+  if (!(f.cap > 0) && v && rev > 0 && v < 0.02 * rev) {
+    if (fcf > v) return {rs: null, off: rs, why: `at today's price the company would be worth ${bigM(v)}, less than its free cash flow ${ttmTxt(f)} alone (${bigM(fcf)})`};
+    if (cash > 10 * v) return {rs: null, off: rs, why: `at today's price the company would be worth ${bigM(v)}, a small fraction of the ${bigM(cash)} of cash it holds`};
+  }
   return {rs, checked: !!f.sharesChecked};
 }
 
@@ -622,7 +628,7 @@ async function checkDcf(co, price) {
   if (!f) return {none: true};
   const it = [], add = (lvl, name, txt, fix) => it.push({lvl, name, txt, fix});
   const sc = shareCount(f, price), rs = sc.rs, ttm0 = f.fcfTTM ? f.fcfTTM[1] : null, base = co.mode === 'series' ? co.series[0] : co.fcf0;
-  if (sc.off) add('na', 'shares', `<b>Shares:</b> not checked. Yahoo's reported count (${fmtSh(sc.off)}) can't be right for a company with ${bigM(sc.rev)} of yearly revenue (it may count a different share class), so shares, net debt and cash flow aren't compared here.`);
+  if (sc.off) add('na', 'shares', `<b>Shares:</b> not checked. Yahoo's reported count (${fmtSh(sc.off)}) can't be right: ${sc.why}. It may count a different share class, so shares, net debt and cash flow aren't compared here.`);
   const rsFrom = f.sharesFrom === 'mcap' ? ", worked out from Yahoo's market value because the reported count doesn't fit the share price" : '';
   // DCFs keep shares and dollars in one unit (usually millions). The reported share count says which; the cash flow must agree.
   const k = rs && co.shares > 0 ? Math.log(rs / co.shares) / Math.log(1000) : NaN;
@@ -1049,7 +1055,7 @@ function mktCard({t, f, rk}) {
   if (p === null && !f && !rk) return `<div class="vrow"><div class="odds"><span class="big" style="color:var(--faint)">—</span></div><div class="body"><div class="vt"><span class="tk">${esc(t)}</span>${rm}</div><p class="vs"><span class="warn">No data for ${esc(t)}.</span> Check the spelling. A US stock outside the Russell 1000 has to be added to the price list first.</p></div></div>`;
   const sc = shareCount(f, p), fromCount = !(f && f.cap > 0) && p !== null && !!sc.rs, cap = f && f.cap > 0 ? f.cap : fromCount ? p * sc.rs : null, lines = [], cp = [t];
   const noFcf = sec === 'Financials' || sec === 'Real Estate';
-  if (sc.off) lines.push(`<b>Market value:</b> can't be worked out. Yahoo's reported share count (${fmtSh(sc.off)}) can't be right for a company with ${bigM(sc.rev)} of yearly revenue (it may count a different share class)${noFcf ? '' : ', so the cash return and growth priced in are left out'}.`);
+  if (sc.off) lines.push(`<b>Market value:</b> can't be worked out. Yahoo's reported share count (${fmtSh(sc.off)}) can't be right: ${sc.why}. It may count a different share class${noFcf ? '' : ', so the cash return and growth priced in are left out'}.`);
   let big = '—', bigc = '', vt = '', vc = '';
   if (f && f.fcfTTM && cap && !noFcf) {
     const y = f.fcfTTM[1] / cap, md = Q && Q.sect && sec ? Q.sect[sec] : null;
