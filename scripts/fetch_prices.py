@@ -519,8 +519,11 @@ def main():
             # 8-for-1 split on Nov 20, 2026), but the price history is: put the count in today's shares.
             sh = f.get('shares')
             if isinstance(sh, list) and len(sh) == 2 and num(sh[1]):
+                # Only real splits have clean ratios (8-for-1, 3-for-2, 1-for-10). Yahoo also lists spin-offs as "splits"
+                # with odd factors (Corteva 6.665 when Vylor was spun off), which change the price, not the share count.
+                clean = lambda r_: any(abs(r_ * b - round(r_ * b)) < 1e-6 and round(r_ * b) > 0 for b in range(1, 11))
                 after = [[d_, r_] for d_, r_ in (cached.get(t) or {}).get('splits') or []
-                         if isinstance(d_, str) and num(r_) and r_ > 0 and str(sh[0]) < d_ <= today]
+                         if isinstance(d_, str) and num(r_) and r_ > 0 and clean(r_) and str(sh[0]) < d_ <= today]
                 if after:
                     f['shares'] = [sh[0], round(sh[1] * math.prod(r_ for _, r_ in after))]
                     f['sharesSplit'] = after
