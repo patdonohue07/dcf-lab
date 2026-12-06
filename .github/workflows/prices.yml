@@ -1,11 +1,12 @@
 name: prices
 
 # Refreshes prices and republishes the site to GitHub Pages.
-# Weekdays every 30 minutes from 8:00 AM to 5:30 PM ET in winter (9:00 AM to 6:30 PM in summer); the run after 4:15 PM ET
-# also refetches two years of daily history. Any push to main or a manual "Run workflow" publishes right away.
+# Weekdays at :17 and :47 past each hour from 8:17 AM to 5:47 PM ET in winter (an hour later in summer). GitHub drops many
+# scheduled runs set for the top or half of the hour, so these minutes are off-peak. Runs after 4:15 PM ET also refetch two
+# years of daily history; reported financials refresh weekly. Any push to main or a manual "Run workflow" publishes right away.
 on:
   schedule:
-    - cron: "*/30 13-22 * * 1-5"
+    - cron: "17,47 13-22 * * 1-5"
   push:
     branches: [main]
   workflow_dispatch:
@@ -28,7 +29,8 @@ jobs:
       - name: Which close the history should include
         id: close
         run: echo "day=$(python3 -I scripts/fetch_prices.py --print-close)" >> "$GITHUB_OUTPUT"
-      # Restore the newest history cache (today's if any); save a new one only when this run fetched something.
+      # Restore the newest data cache (today's if any); save a new one whenever this run fetched something, even if a later
+      # step failed, so the next run carries on from there.
       - uses: actions/cache/restore@v4
         with:
           path: cache
@@ -39,7 +41,7 @@ jobs:
       - name: Fetch prices
         id: fetch
         run: python3 -I scripts/fetch_prices.py --tickers tickers.txt --cache cache/hist --fcache cache/fund --out site
-      - if: steps.fetch.outputs.changed == 'true'
+      - if: always() && steps.fetch.outputs.changed == 'true'
         uses: actions/cache/save@v4
         with:
           path: cache
