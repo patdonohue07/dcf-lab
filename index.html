@@ -207,10 +207,10 @@ input.miss{border-color:var(--down);background:#160606}
   <details class="how">
     <summary>How this works</summary>
     <ul>
-      <li>A DCF gives one number, but its growth rate, discount rate (WACC) and long-term growth are all guesses.</li>
-      <li>The lab reruns each DCF 5,000 times, moving those guesses up and down, mostly within the analyst's own bear-to-bull range (a standard spread when the file has none; the discount rate always moves a little), and counts how often the answer beats today's price.</li>
+      <li>A DCF gives one number for what a stock is worth, but it rests on three guesses: how fast cash flow grows, the discount rate (the yearly return an investor wants for the risk; DCFs call it WACC), and how fast the business grows forever after the forecast.</li>
+      <li>The lab reruns each DCF 5,000 times, moving those guesses up and down, mostly between the analyst's own worst-case and best-case guesses (a standard range when the file has none; the discount rate always moves a little), and counts how often the answer beats today's price.</li>
       <li>High odds mean the stock still looks cheap even if the guesses are a bit off. Low odds mean even the hopeful guesses don't justify today's price.</li>
-      <li>The reality check under each stock compares the DCF's numbers with what the company has actually reported (free cash flow, debt, cash, shares, past growth) and with a standard discount rate worked out from the market. It does not change the odds; it shows which inputs to question, and "Use the reported…" buttons fix stale share counts and net debt in one click.</li>
+      <li>The reality check under each stock compares the DCF's numbers with what the company has actually reported (free cash flow, debt, cash, shares, past growth) and with a standard discount rate worked out from how the stock trades. It does not change the odds; it shows which inputs to question, and "Use the reported…" buttons fix stale share counts and net debt in one click.</li>
       <li>It only knows what's in the DCF. Files are never uploaded. The numbers read from them are kept only in this browser so they are still there next visit; Start over clears them. "Copy a link to these results" puts the numbers (not the file) in a link for the group.</li>
     </ul>
   </details>
@@ -259,7 +259,7 @@ input.miss{border-color:var(--down);background:#160606}
       <li>The two-year look-back buys today's split on the first day all the stocks have prices and holds it, with dividends reinvested. Stocks with less than about a year of prices are left out and named. "The market" is the S&amp;P 500 fund SPY; "industrials" is the sector fund XLI. Past prices are not a forecast.</li>
       <li>Swings use the last two years of daily price moves, or the shorter stretch all the stocks share when one is newer. Two stocks "move together" when they tend to rise and fall on the same days.</li>
       <li>Share of the swings is how much each stock adds to the ups and downs of the whole group, counting how it moves with the others. A stock can be a small share of the money and a big share of the swings.</li>
-      <li>The steadier split gives every stock the same share of the swings (risk parity, from portfolio theory). It says nothing about which stocks are cheap: that is the Odds tab. Holdings are saved only in your own browser.</li>
+      <li>The steadier split gives every stock the same share of the swings, so no single stock drives the group's ups and downs (investors call this risk parity). It says nothing about which stocks are cheap: that is the Odds tab. Holdings are saved only in your own browser.</li>
     </ul>
   </details>
 </section>
@@ -283,8 +283,9 @@ input.miss{border-color:var(--down);background:#160606}
     <summary>How this works</summary>
     <ul>
       <li>Reported numbers (free cash flow, revenue, debt, cash, shares) come from the companies' filings through Yahoo Finance and refresh weekly; prices refresh about every 30 minutes on trading days.</li>
-      <li>Free cash flow is the cash the business brings in minus what it spends on equipment and buildings, after interest. Cash return is the last 12 months of it (the last reported year when no 12-month figure is out) divided by the company's market value. "The middle stock" is the median of its sector in the Russell 1000.</li>
-      <li>Growth priced in runs a 10-year DCF backwards: starting from the last 12 months' free cash flow, it finds the yearly growth that makes the company worth exactly its market value, with 2.5% a year after year 10. The return shareholders want is today's 10-year Treasury yield plus 5% times the stock's beta, adjusted toward 1 as is standard, and kept between 6% and 16% (4.5% stands in for the yield if it fails to load).</li>
+      <li>Free cash flow is the cash the business brings in minus what it spends on equipment and buildings, after interest. Cash return is the last 12 months of it (the last reported year when no 12-month figure is out) divided by the company's market value. "The middle stock" is the one in the middle of its sector among the 1,000 biggest US companies.</li>
+      <li>Growth needed runs a simple 10-year DCF backwards: starting from the free cash flow the company actually produced over the last 12 months, it finds the yearly growth that makes the company worth exactly its stock-market value, with 2.5% a year after year 10. The return investors want is what a 10-year US government bond pays plus extra for owning a stock, more for stocks that swing harder than the market and less for calmer ones, kept between 6% and 16% (4.5% stands in for the bond yield if it fails to load).</li>
+      <li>The Odds tab asks a similar question but starts from the analyst's DCF: its forecast cash flow and its discount rate. When the two tabs disagree a lot, the DCF expects much more cash than the company has been producing, or uses a much lower discount rate. The Odds tab's reality check shows which.</li>
       <li>The track record is reported revenue and free cash flow growth over up to the last three years. Cash flow can be lumpy, so a strange year is pointed out. Free cash flow says little about banks, insurers and property owners. None of this is a forecast.</li>
     </ul>
   </details>
@@ -775,7 +776,7 @@ async function checkDcf(co, price) {
     const ia = f.int && fin(f.int[1]) && Date.now() - Date.parse(f.int[0]) < 548 * 864e5 ? Math.abs(f.int[1]) * 0.79 : 0, a3 = (f.fcf || []).slice(-3);
     const ttm = ttm0 + ia, av = a3.length === 3 ? avg(a3.map(x => x[1])) + ia : null, b = base * u, hi = Math.max(ttm, av ?? ttm), lo = Math.min(ttm, av ?? ttm);
     const lvl = hi <= 0 ? (b > 0 ? 'bad' : 'ok') : b > hi * 1.8 ? 'bad' : b > hi * (co.mode === 'series' ? 1.4 : 1.25) ? 'amb' : b < lo * 0.6 ? 'amb' : 'ok';
-    add(lvl, 'starting cash flow', `<b>Starting cash flow:</b> the DCF's ${co.mode === 'series' ? 'first forecast year' : 'starting year'} is ${bigM(b)}. The company's free cash flow ${ttmTxt(f)} was ${bigM(ttm0)}${ia ? `, or ${bigM(ttm)} with after-tax interest added back (DCFs usually count cash flow before interest)` : ''}${av !== null ? `; its yearly average over ${a3[0][0].slice(0, 4)}–${a3[2][0].slice(0, 4)} was ${bigM(av)}${ia ? ' on the same basis' : ''}` : ''}.` +
+    add(lvl, 'starting cash flow', `<b>Starting cash flow:</b> the DCF's ${co.mode === 'series' ? 'first forecast year' : 'starting year'} is ${bigM(b)}. The company's free cash flow ${ttmTxt(f)} was ${bigM(ttm0)}${ia ? `, or ${bigM(ttm)} counting cash before interest payments, the way DCFs usually do` : ''}${av !== null ? `; its yearly average over ${a3[0][0].slice(0, 4)}–${a3[2][0].slice(0, 4)} was ${bigM(av)}${ia ? ' on the same basis' : ''}` : ''}.` +
       (lvl === 'ok' ? '' : b < lo ? ' The DCF starts lower, which is cautious.' : hi <= 0 ? ' The company has not been producing cash, so this needs a reason.' : lvl === 'bad' ? ' The DCF starts far above what the company has actually produced.' : ' The DCF starts above what the company has produced lately.'));
   }
   const m = dcfGrowth(co), rg = growthOf(f.rev), fg = growthOf(f.fcf), ref = trackOf(rg, fg);
@@ -786,17 +787,17 @@ async function checkDcf(co, price) {
   const qp = Q && Q.px && Q.px[co.ticker], cap = f.cap > 0 && qp ? f.cap * price / qp : price > 0 && rs ? price * rs : null, mw = mktWacc(rk, cap, f.debt && f.debt[1]);
   if (mw && fin(co.wacc)) {
     const d = co.wacc - mw.w, lvl = Math.abs(d) <= 0.01 ? 'ok' : Math.abs(d) <= 0.025 ? 'amb' : 'bad', alt = mw.w > co.tg + 0.005 ? dcf(co, mw.w, co.tg) : NaN;
-    add(lvl, 'discount rate', `<b>Discount rate:</b> the DCF uses ${pct(co.wacc, 1)}. A standard estimate gives <b>${pct(mw.w, 1)}</b>. That blends what shareholders expect, ${pct(mw.ke, 1)} a year (${rfTxt()} plus a 5% market premium times ${mw.beta.toFixed(2)}, the stock's sensitivity to the market after the usual adjustment toward 1)${mw.wd >= 0.005 ? `, with about ${pct(mw.kd, 1)} after tax on the ${pct(mw.wd)} of the company funded by debt` : ''}.` +
-      (lvl !== 'ok' && fin(alt) ? ` At ${pct(mw.w, 1)} the DCF would say ${money(alt, 2)} a share${d < 0 ? '; a lower rate makes a stock look more valuable' : ''}.` : ''));
+    add(lvl, 'discount rate', `<b>Discount rate</b> (the yearly return investors want for the risk): the DCF uses ${pct(co.wacc, 1)}. A standard estimate gives <b>${pct(mw.w, 1)}</b>. Shareholders would want about ${pct(mw.ke, 1)} a year: ${rfTxt()}, plus extra for owning stocks, scaled up or down by how much this stock swings with the market (${mw.beta.toFixed(2)} times as much)${mw.wd >= 0.005 ? `. Lenders get about ${pct(mw.kd, 1)} after tax on the ${pct(mw.wd)} of the company paid for with debt, and the two are blended` : ''}.` +
+      (lvl !== 'ok' && fin(alt) ? ` At ${pct(mw.w, 1)} the DCF would say ${money(alt, 2)} a share${d < 0 ? '; the DCF\'s lower rate makes the stock look more valuable' : ''}.` : ''));
   } else if (fin(co.wacc) && !(rk && fin(rk.adj)) && (HFAIL.has(co.ticker) || (rk && rk.noMarket))) add('na', 'discount rate', `<b>Discount rate:</b> not checked right now, because ${rk && rk.noMarket ? "the market's price history (SPY)" : 'its price history'} didn't load; the page tries again.`);
-  else if (fin(co.wacc) && !(rk && fin(rk.adj))) add('na', 'discount rate', '<b>Discount rate:</b> not checked, because the stock has less than six months of price history to measure its sensitivity to the market.');
+  else if (fin(co.wacc) && !(rk && fin(rk.adj))) add('na', 'discount rate', '<b>Discount rate:</b> not checked, because the stock has less than six months of price history to see how much it swings with the market.');
   else if (fin(co.wacc) && !cap) add('na', 'discount rate', "<b>Discount rate:</b> not checked, because the company's market value can't be worked out from Yahoo's numbers.");
   if (fin(co.tg)) {
     const t = co.tg, lvl = t > 0.045 ? 'bad' : t > 0.035 || t < 0 ? 'amb' : 'ok';
-    add(lvl, 'long-term growth', t > 0.035 ? `<b>Long-term growth:</b> ${pct(t, 1)} a year forever is above the usual 2–3%, roughly the economy's long-run pace.`
-      : t < 0 ? `<b>Long-term growth:</b> ${pct(t, 1)} a year means the business shrinks forever, far more cautious than the usual 2–3%.`
-      : t < 0.015 ? `<b>Long-term growth</b> of ${pct(t, 1)} a year is below the usual 2–3%, which is cautious.`
-      : `<b>Long-term growth</b> of ${pct(t, 1)} a year is in the usual range (about 2–3%, roughly the economy's long-run pace).`);
+    add(lvl, 'long-term growth', t > 0.035 ? `<b>Growth forever after the forecast:</b> ${pct(t, 1)} a year is above the usual 2–3% (about how fast the whole economy grows). No company outgrows the economy forever.`
+      : t < 0 ? `<b>Growth forever after the forecast:</b> ${pct(t, 1)} a year means the business shrinks forever, far more cautious than the usual 2–3%.`
+      : t < 0.015 ? `<b>Growth forever after the forecast:</b> ${pct(t, 1)} a year is below the usual 2–3%, which is cautious.`
+      : `<b>Growth forever after the forecast:</b> ${pct(t, 1)} a year is in the usual range (2–3%, about how fast the whole economy grows).`);
   }
   const tv = tvShare(co);
   if (fin(tv)) add(tv > 0.85 ? 'amb' : 'ok', 'value after the forecast', tv > 0.85 ? `<b>Where the value comes from:</b> ${pct(tv)} of it comes from after the last forecast year, so the long-term guesses decide the answer.` : `<b>Where the value comes from:</b> ${pct(tv)} from after the forecast years, which is typical.`);
@@ -822,7 +823,7 @@ function fillChecks() {
 
 // ---------- Odds tab
 const tk = co => co.ticker || co.name.split(' ')[0] || 'Stock';
-const FIELDS = [['price', 'Share price in the DCF', '$'], ['shares', 'Shares', 'M'], ['netDebt', 'Net debt', '$M'], ['wacc', 'Discount rate (WACC)', '%'], ['tg', 'Long-term growth', '%']];
+const FIELDS = [['price', 'Share price in the DCF', '$'], ['shares', 'Shares', 'M'], ['netDebt', 'Net debt (debt minus cash)', '$M'], ['wacc', 'Discount rate (WACC)', '%'], ['tg', 'Growth forever after the forecast', '%']];
 const isRate = k => k === 'wacc' || k === 'tg' || /^g\d/.test(k);
 const shown = (v, k) => fin(v) ? String(+(isRate(k) ? v * 100 : v).toFixed(2)) : '';
 const inp = (co, k, lab, unit, v) => `<div class="fld"><label for="f-${co.id}-${k}">${esc(lab)}</label><div class="in"><input id="f-${co.id}-${k}" data-co="${co.id}" data-k="${k}" inputmode="decimal" value="${esc(shown(v, k))}"><em>${unit}</em></div></div>`;
@@ -842,7 +843,7 @@ function rowMeta(co) {
   const st = $('#st-' + co.id); if (!st) return; const m = missing(co);
   $('#co-' + co.id).querySelectorAll('input[data-k]').forEach(el => el.classList.toggle('miss', m.includes(el.dataset.k)));
   if (m.length) { st.innerHTML = `<span class="dot bad"></span><span>${m.length} number${m.length > 1 ? 's' : ''} missing: type ${m.length > 1 ? 'them' : 'it'} in the red box${m.length > 1 ? 'es' : ''}</span>`; return; }
-  if (!(co.wacc > co.tg + 0.005)) { st.innerHTML = '<span class="dot bad"></span><span>The discount rate has to be above long-term growth</span>'; return; }
+  if (!(co.wacc > co.tg + 0.005)) { st.innerHTML = '<span class="dot bad"></span><span>The discount rate has to be above the growth-forever rate, or the math says the company is worth infinity</span>'; return; }
   const v = dcf(co, co.wacc, co.tg), chk = fin(co.modelValue) ? (Math.abs(v / co.modelValue - 1) < 0.02 ? ', same as the model' : co.adj ? `; the model said ${money(co.modelValue, 2)} before the reported numbers were used` : `; the model says ${money(co.modelValue, 2)}, so check the numbers`) : '';
   const far = co.price > 0 && fin(v) && v > 0 && Math.abs(Math.log(v / co.price)) > Math.log(30) ? ' <span class="warn">That is far from the share price: check that shares and dollar amounts use the same units.</span>' : '';
   st.innerHTML = `<span class="dot ok"></span><span>DCF value <b>${money(v, 2)}</b> a share${esc(chk)}${far}</span>`;
@@ -852,16 +853,17 @@ const verdict = up => up >= 0.65 ? ['Looks cheap', 'up'] : up >= 0.35 ? ['About 
 const tens = up => { const n = Math.round(up * 10); return n === 0 && up > 0 ? 'Under 1' : n === 10 && up < 1 ? 'Over 9' : String(n); };
 function assumeHTML(s) {
   const a = s.imp; if (!a) return '';
-  const yrs = s.co.mode === 'series' ? `from the DCF's first forecast year to its last` : `for the next ${a.n} year${a.n > 1 ? 's' : ''}`;
-  if (a.over) return `<p class="assume"><b>What today's price assumes:</b> <span class="down">more than 100% cash-flow growth a year ${yrs}. No growth rate in this DCF justifies the price.</span></p>`;
-  if (a.under) return `<p class="assume"><b>What today's price assumes:</b> <span class="up">cash flow shrinking by half every year ${yrs}, and it would still be worth more than the price.</span></p>`;
-  if (a.flip) return `<p class="assume"><b>What today's price assumes:</b> <span class="mut">not shown, because this DCF's cash flow is negative, so more growth lowers its value instead of raising it.</span></p>`;
+  const yrs = s.co.mode === 'series' ? `over the DCF's forecast years` : `for the next ${a.n} year${a.n > 1 ? 's' : ''}`;
+  const L = '<b>Growth needed if the DCF is right:</b>', X = ' <span class="mut">(This starts from the DCF\'s own cash flow and discount rate. The Market check tab starts from last year\'s actual cash flow instead, so its number can be quite different.)</span>';
+  if (a.over) return `<p class="assume">${L} <span class="down">more than 100% a year ${yrs}. No growth rate in this DCF gets to today's price.</span>${X}</p>`;
+  if (a.under) return `<p class="assume">${L} <span class="up">none. Even if cash flow halved every year ${yrs}, the DCF would still be worth more than today's price.</span>${X}</p>`;
+  if (a.flip) return `<p class="assume">${L} <span class="mut">not shown. This DCF's cash flow is negative, so more growth would make it worth less, not more.</span></p>`;
   if (a.g === null) return '';
-  const mdl = a.model !== null ? ` The DCF's own forecast is about ${pctS(a.model)} a year${a.bull !== null ? `; its bull case about ${pctS(a.bull)}` : ''}.` : '';
+  const mdl = a.model !== null ? ` The DCF itself forecasts about ${pctS(a.model)} a year${a.bull !== null ? `, and about ${pctS(a.bull)} in its best case` : ''}.` : '';
   const top = a.bull !== null ? a.bull : (a.model !== null ? a.model + 0.05 : null);
-  const judge = a.model === null ? '' : a.g <= a.model ? ' <span class="up">That is less than the DCF expects, so the price leaves room for error.</span>'
-    : top !== null && a.g > top ? ` <span class="down">That is more than ${a.bull !== null ? 'even the bull case' : 'the DCF expects, by a lot'}.</span>` : ' <span class="amb">That is above the DCF\'s forecast but within reach.</span>';
-  return `<p class="assume"><b>What today's price assumes:</b> cash flow growing about <b>${pctS(a.g)} a year</b> ${yrs}.${mdl}${judge}</p>`;
+  const judge = a.model === null ? '' : a.g <= a.model ? ' <span class="up">So the price needs less than the DCF expects, which leaves room for the DCF to be wrong.</span>'
+    : top !== null && a.g > top ? ` <span class="down">So the price needs more than ${a.bull !== null ? 'even the best case' : 'the DCF expects, by a lot'}.</span>` : ' <span class="amb">So the price needs a bit more than the DCF expects, but not out of reach.</span>';
+  return `<p class="assume">${L} for today's price to be fair, cash flow has to grow about <b>${pctS(a.g)} a year</b> ${yrs}.${mdl}${judge}${X}</p>`;
 }
 function renderOdds() {
   cos.forEach(rowMeta);
@@ -1222,7 +1224,7 @@ function mktCard({t, f, rk, hn}) {
   if (p === null && !f && !rk) return `<div class="vrow"><div class="odds"><span class="big" style="color:var(--faint)">—</span></div><div class="body"><div class="vt"><span class="tk">${esc(t)}</span>${rm}</div><p class="vs"><span class="warn">No data for ${esc(t)}.</span> Check the spelling. A US stock outside the Russell 1000 has to be added to the price list first.</p></div></div>`;
   const sc = shareCount(f, p), fromCount = !(f && f.cap > 0) && p !== null && !!sc.rs, cap = f && f.cap > 0 ? f.cap : fromCount ? p * sc.rs : null, lines = [], cp = [t];
   const noFcf = sec === 'Financials' || sec === 'Real Estate';
-  if (sc.off) lines.push(`<b>Market value:</b> can't be worked out. Yahoo's reported share count (${fmtSh(sc.off)}) can't be right: ${sc.why}. It may count a different share class${noFcf ? '' : ', so the cash return and growth priced in are left out'}.`);
+  if (sc.off) lines.push(`<b>Market value:</b> can't be worked out. Yahoo's reported share count (${fmtSh(sc.off)}) can't be right: ${sc.why}. It may count a different share class${noFcf ? '' : ', so the cash return and growth needed are left out'}.`);
   let big = '—', bigc = '', vt = '', vc = '';
   if (f && f.fcfTTM && cap && !noFcf) {
     const y = f.fcfTTM[1] / cap, md = Q && Q.sect && sec ? Q.sect[sec] : null;
@@ -1231,27 +1233,27 @@ function mktCard({t, f, rk, hn}) {
       const cmp = md ? (y > md[0] * 1.25 ? '<span class="up">more cash for the price than most</span>' : y < md[0] * 0.8 ? '<span class="down">less cash for the price than most</span>' : '<span class="amb">about typical</span>') : '';
       lines.push(`<b>Cash return:</b> ${ttmTxt(f)} it produced free cash flow worth <b>${pct(y, 1)}</b> of its market value.${md ? ` The middle ${esc(sec)} stock is at ${pct(md[0], 1)}, so this is ${cmp}.` : ''}`);
     }
-    cp.push(`cash return ${pct(y, 1)}${md ? ` (sector median ${pct(md[0], 1)})` : ''}`);
+    cp.push(`cash return ${pct(y, 1)}${md ? ` (middle of its sector ${pct(md[0], 1)})` : ''}`);
   }
   const ke = costEq(rk), rg = f ? growthOf(f.rev) : null, fg = f ? growthOf(f.fcf) : null, ref = trackOf(rg, fg);
-  if (noFcf) lines.push('Free cash flow says little about banks, insurers and property owners, so the growth priced in is not worked out here.');
+  if (noFcf) lines.push('Free cash flow says little about banks, insurers and property owners, so the growth needed is not worked out here.');
   else if (f && f.fcfTTM && cap && ke) {
     const F0 = f.fcfTTM[1], a3 = (f.fcf || []).slice(-3), av = a3.length === 3 ? avg(a3.map(x => x[1])) : null;
-    if (F0 <= 0) lines.push(`<b>Growth priced in:</b> can't be worked out, because free cash flow was negative ${ttmTxt(f)}.`);
-    else if (F0 < cap * 0.01) lines.push(`<b>Growth priced in:</b> not worked out, because free cash flow ${ttmTxt(f)} (${bigM(F0)}) is too small next to the stock's value for the answer to mean much.${av !== null && av > 0 ? ` The 3-year average was ${bigM(av)}.` : ''}`);
+    if (F0 <= 0) lines.push(`<b>Growth needed from last year's cash flow:</b> can't be worked out, because free cash flow was negative ${ttmTxt(f)}.`);
+    else if (F0 < cap * 0.01) lines.push(`<b>Growth needed from last year's cash flow:</b> not worked out, because free cash flow ${ttmTxt(f)} (${bigM(F0)}) is too small next to the stock's value for the answer to mean much.${av !== null && av > 0 ? ` The 3-year average was ${bigM(av)}.` : ''}`);
     else {
       const pi = pricedIn(F0, cap, ke), g = pi.g;
       big = pi.over ? '60%+' : pi.under ? '<−30%' : pctS(g, 0);
       const gg = pi.over ? 0.6 : pi.under ? -0.3 : g;
       if (ref !== null) [vt, vc] = gg <= ref ? ['Priced below its record', 'up'] : gg <= ref + 0.05 ? ['Priced near its record', 'amb'] : ['Priced above its record', 'down'];
       bigc = vc;
-      lines.push(`<b>Growth priced in:</b> today's price makes sense if free cash flow grows ${pi.over ? '<b>more than 60%' : pi.under ? '<b>less than −30%' : 'about <b>' + pctS(g)} a year for 10 years</b>, then 2.5% a year, for a shareholder who wants ${pct(ke, 1)} a year. ${trackTxt(rg, fg)}` +
+      lines.push(`<b>Growth needed from last year's cash flow:</b> starting from the free cash flow it actually produced, today's price is fair if that cash grows ${pi.over ? '<b>more than 60%' : pi.under ? '<b>less than −30%' : 'about <b>' + pctS(g)} a year for 10 years</b>, then 2.5% a year, for an investor who wants ${pct(ke, 1)} a year back (jumpier stocks need more). ${trackTxt(rg, fg)} <span class="mut">(The Odds tab's number starts from the analyst's DCF instead, so it can differ a lot.)</span>` +
         (av !== null && av > 0 && (F0 > av * 1.5 || F0 < av * 0.67) ? ` <span class="warn">${f.ttmAnnual ? 'The last reported year' : 'The last 12 months'} (${bigM(F0)}) ${f.ttmAnnual ? 'was' : 'were'} unusual against the 3-year average of ${bigM(av)}, so treat this number with care.</span>` : ''));
-      cp.push(`price assumes ${pi.over ? '60%+' : pi.under ? '< −30%' : pctS(g)} FCF growth a year for 10 years${ref !== null ? ` (track record ${pctS(ref)})` : ''}`);
+      cp.push(`price needs ${pi.over ? '60%+' : pi.under ? '< −30%' : pctS(g)} cash growth a year for 10 years from last year's cash${ref !== null ? ` (track record ${pctS(ref)})` : ''}`);
     }
   }
-  else if (f && f.fcfTTM && f.fcfTTM[1] > 0 && cap && (HFAIL.has(t) || (rk && rk.noMarket))) lines.push(`<b>Growth priced in:</b> not worked out right now: ${rk && rk.noMarket ? "the market's price history (SPY)" : 'its price history'} didn't load; the page tries again.`);
-  else if (f && f.fcfTTM && f.fcfTTM[1] > 0 && cap && !stale(t)) lines.push('<b>Growth priced in:</b> not worked out yet: it needs about six months of trading history to estimate the return shareholders expect.');
+  else if (f && f.fcfTTM && f.fcfTTM[1] > 0 && cap && (HFAIL.has(t) || (rk && rk.noMarket))) lines.push(`<b>Growth needed from last year's cash flow:</b> not worked out right now: ${rk && rk.noMarket ? "the market's price history (SPY)" : 'its price history'} didn't load; the page tries again.`);
+  else if (f && f.fcfTTM && f.fcfTTM[1] > 0 && cap && !stale(t)) lines.push('<b>Growth needed from last year\'s cash flow:</b> not worked out yet: it needs about six months of trading history to judge how risky the stock is.');
   if (rk) {
     const full = !(Q && Q.last_close && rk.first) || Date.parse(Q.last_close) - Date.parse(rk.first) > 700 * 864e5;
     lines.push(`<b>The ride:</b> a typical year swings about <b>±${pct(rk.vol)}</b>${fin(rk.beta) ? `; when the market moves 10%, it tends to move ${moveTxt(rk.beta)}` : ''}. Its worst drop ${full ? 'in the last two years' : `since its price history starts (${asOf(rk.first)})`} was <b>${pct(rk.dd)}</b>.`);
@@ -1263,7 +1265,7 @@ function mktCard({t, f, rk, hn}) {
   MCOPY[t] = cp.join('; ');
   const meta = [sec, p !== null ? `${money(p, 2)} (${pxTime(t)})` : null, cap ? `worth ${f && f.capApprox ? 'about ' : ''}${bigM(cap)}${fromCount ? ` (from the ${asOf(f.shares[0])} share count${f.sharesSplit ? `, adjusted for the ${f.sharesSplit.map(([d, r]) => `${splitTxt(r)} split on ${asOf(d)}`).join(' and the ')}` : ''})` : ''}` : null, f && f.fx ? `reports in ${Object.keys(f.fx).join(' and ')}, converted to dollars at today's rate` : null].filter(Boolean).map(esc).join(' · ');
   if (p !== null && stale(t)) lines.unshift(`<span class="warn">No trades since ${esc(tradedTxt(t).slice(12))}: the stock may have stopped trading, so these numbers may be out of date.</span>`);
-  return `<div class="vrow"><div class="odds"><span class="big ${bigc}">${esc(big)}</span><span class="of">${big === '—' ? '' : 'growth a year priced in'}</span></div>
+  return `<div class="vrow"><div class="odds"><span class="big ${bigc}">${esc(big)}</span><span class="of">${big === '—' ? '' : 'yearly growth the price needs'}</span></div>
     <div class="body"><div class="vt"><span class="tk">${esc(t)}</span><span class="nm">${esc(name)}</span>${vt ? `<span class="verdict ${vc}">${vt}</span>` : ''}</div>
     ${meta ? `<p class="vs">${meta}</p>` : ''}${lines.map(x => `<p class="mline">${x}</p>`).join('')}<div>${rm}</div></div></div>`;
 }
@@ -1274,7 +1276,7 @@ async function renderMkt() {
   if (!box.querySelector('.vrow')) box.innerHTML = '<p class="msg">Loading reported numbers…</p>';
   const data = await Promise.all(MKT.map(async t => { const [f, rk, h] = await Promise.all([getFund(t), riskOf(t), hist(t)]); return {t, f, rk, hn: h ? h.d.length : 0}; }));
   if (my !== mktSeq) return;
-  box.innerHTML = data.map(mktCard).join('') + `<p class="msg">Big number: the yearly cash-flow growth today's price needs for 10 years. Reported numbers refresh weekly${Q && fin(Q.rf) ? `; 10-year Treasury yield ${pct(Q.rf, 2)}` : ''}.</p><div class="btns"><button class="btn" id="mkt-copy" type="button">Copy this</button></div>`;
+  box.innerHTML = data.map(mktCard).join('') + `<p class="msg">Big number: how fast the company's cash has to grow each year for 10 years, starting from last year's actual cash, for today's price to be fair. Reported numbers refresh weekly${Q && fin(Q.rf) ? `; 10-year Treasury yield ${pct(Q.rf, 2)}` : ''}.</p><div class="btns"><button class="btn" id="mkt-copy" type="button">Copy this</button></div>`;
 }
 $('#mkt-add').addEventListener('click', () => { const v = $('#mkt-in').value; if (!v.trim()) { $('#mkt-in').focus(); return; } addMkt(v.split(/[\s,;]+/)); $('#mkt-in').value = ''; $('#mkt-in').focus(); });
 $('#mkt-in').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#mkt-add').click(); } });
