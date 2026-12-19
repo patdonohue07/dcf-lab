@@ -1,5 +1,26 @@
 # DCF Lab
 
+**A Monte Carlo DCF and portfolio-risk tool, built for a student investment fund's industrials sleeve.**
+Live: **[patdonohue07.github.io/dcf-lab](https://patdonohue07.github.io/dcf-lab/)** · plain HTML + JavaScript, no backend · prices for the Russell 1000 refreshed every 30 minutes by GitHub Actions
+
+![Odds tab: three DCFs rerun 5,000 times each against today's price](docs/odds.jpg)
+
+- **Drop in any analyst's DCF** (Excel or CSV, any layout): a parser finds price, shares, net debt, free cash flow, yearly
+  growth, WACC and terminal growth, and flags anything it can't find.
+- **5,000 seeded reruns per DCF** inside the analyst's own bear-to-bull ranges give the odds the stock is worth more than
+  today's live price, the range of values, and the growth today's price implies (a reverse DCF).
+- **Reality checks** compare the DCF's inputs with reported financials and a market-based discount rate, and fix stale share
+  counts and net debt in one click.
+- **Allocation**: live weights, a two-year backtest against the S&P 500 and the industrials ETF, correlations, each stock's
+  share of portfolio risk, and a risk-parity split.
+- **Market check**: free-cash-flow yield against the sector and the 10-year growth today's price needs, no DCF required.
+- **A data job that cleans Yahoo's data**: currency conversion, split-adjusted share counts, share-class handling, stale
+  values aged out, so the page stays right without anyone's laptop running.
+
+![Allocation tab: share of the money vs share of the swings, and a risk-parity split](docs/allocation.jpg)
+
+## How it works
+
 A page for the industrials sleeve, built for teammates who have never done quant work. It has three tabs:
 
 - **Odds**: drop in each analyst's DCF (Excel or CSV). The page reruns it 5,000 times with its guesses nudged up and down,
